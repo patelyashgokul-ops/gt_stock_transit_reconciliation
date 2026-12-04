@@ -141,6 +141,11 @@ class Case(models.Model):
             journey.check_access('read')
             if not self.env.su and (not self.env.user.has_group(GROUP + 'user') or journey.company_id not in self.env.companies):
                 raise AccessError('Authorized company and reconciliation access required.')
+            if vals.get('line_id'):
+                line = self.env['gt.transit.reconciliation.line'].browse(vals['line_id']).exists()
+                line.ensure_one()
+                line.check_access('read')
+                vals.setdefault('uom_id', line.uom_id.id)
             # Manual creation serializes with automatic detection and damage reporting.
             self.env['gt.transit.engine']._serialize_company(journey.company_id)
             if vals.get('responsible_id') and vals['responsible_id'] != self.env.uid and not self.env.user.has_group(GROUP + 'manager'):
@@ -316,7 +321,7 @@ class Case(models.Model):
             raise ValidationError('Documentation correction requires completed correction references.')
         if self.resolution_type == 'documentation_correction' and self.original_facts == self._material_facts(self.reconciliation_id, self.line_id):
             raise ValidationError('No verified source correction has changed the originally detected facts.')
-        if self.resolution_type == 'confirmed_loss' and (not self.line_id or self.line_id.uom_id.compare(quantity, self.line_id.outstanding) > 0):
+        if self.resolution_type == 'confirmed_loss' and (not self.line_id or quantity <= 0 or self.line_id.uom_id.compare(quantity, self.line_id.outstanding) > 0):
             raise ValidationError('Confirmed loss requires an affected physical outstanding identity.')
         if self.resolution_type == 'matching_correction':
             link = self.matching_link_id
@@ -535,8 +540,9 @@ class Case(models.Model):
             changed = bool(case.material_digest)
             vals = {'material_digest': material, 'current_facts': facts, 'finding_present': present,
                     'source_revision_current': journey.source_revision}
-            if case.line_id and case.discrepancy_type != 'damage':
-                vals['quantity'] = case.line_id.excess if case.discrepancy_type.startswith(('excess', 'unexpected')) else case.line_id.outstanding
+            if case.line_id and case.discrepancy_type in ('shortage', 'excess_receipt', 'missing_lot', 'unexpected_lot', 'missing_serial', 'unexpected_serial'):
+                current_quantity = case.line_id.excess if case.discrepancy_type.startswith(('excess', 'unexpected')) else case.line_id.outstanding
+                vals['quantity'] = current_quantity if case.detection_source == 'engine' else min(case.original_quantity, current_quantity)
             case._set(vals)
             if changed:
                 case._set({'case_revision': case.case_revision + 1})
@@ -547,9 +553,8 @@ class Case(models.Model):
                     case._close_activities()
                 elif case.status == 'resolved':
                     case._transition(('resolved',), 'reopened', 'case_reopened', 'Material stock facts changed after approval.')
-                    old_received = sum(row[5] for row in (previous or {}).get('lines', []))
-                    new_received = sum(row[5] for row in facts['lines'])
-                    if new_received > old_received:
+                    old_received = {row[0]: row[5] for row in (previous or {}).get('lines', [])}
+                    if any(row[5] > old_received.get(row[0], 0) for row in facts['lines']):
                         case._set({'late_receipt_review': True})
                         case._event('late_receipt_detected', 'Completed receipt references retained in current facts.', previous, facts)
                     if case.responsible_id:
