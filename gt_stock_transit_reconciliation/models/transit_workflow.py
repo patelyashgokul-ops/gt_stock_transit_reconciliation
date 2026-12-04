@@ -104,6 +104,10 @@ class Case(models.Model):
         engine._lock_sources(sources)
         sources.invalidate_recordset()
         sources.move_line_ids.invalidate_recordset()
+        if self.reason_id:
+            self.reason_id.check_access('read')
+            self.env.cr.execute('SELECT id FROM gt_transit_reason WHERE id=%s FOR UPDATE', [self.reason_id.id])
+            self.reason_id.invalidate_recordset()
         self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [self.reconciliation_id.id])
         self.env.cr.execute('SELECT id FROM gt_transit_discrepancy WHERE id=%s FOR UPDATE', [self.id])
         self.invalidate_recordset()
@@ -287,6 +291,7 @@ class Case(models.Model):
         moves.move_line_ids.invalidate_recordset()
         if not journey.source_revision or digest(self.env['gt.transit.engine']._snapshot(moves)) != journey.workflow_source_digest:
             raise UserError('Source movements changed or have not been synchronized. A manager must refresh and renew review.')
+        self.env['gt.transit.engine']._check_fresh_source(journey)
 
     def _snapshot(self):
         self._validate_source_current()

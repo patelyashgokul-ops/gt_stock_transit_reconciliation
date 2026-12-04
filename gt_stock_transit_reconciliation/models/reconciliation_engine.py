@@ -48,6 +48,58 @@ class Engine(models.AbstractModel):
     _description = 'Stock transit reconciliation service'
     _graph_limit = 1000
 
+    def _authorize_read(self, company, records):
+        if not self.env.su and (not self.env.user.has_group('gt_stock_transit_reconciliation.group_user') or company not in self.env.companies):
+            raise AccessError('Reconciliation and allowed-company source read access are required.')
+        records.check_access('read')
+        if any(record.company_id and record.company_id != company for record in records):
+            raise AccessError('Cross-company source relationships are forbidden.')
+
+    def _picking_family(self, pickings, company):
+        seen = self.env['stock.picking']
+        frontier = pickings
+        while frontier:
+            frontier -= seen
+            if not frontier:
+                break
+            self._authorize_read(company, frontier)
+            seen |= frontier
+            if len(seen) > self._graph_limit:
+                raise UserError('Picking family exceeds the safe 1000-document limit.')
+            frontier = frontier.backorder_id | frontier.backorder_ids
+        return seen.sorted('id')
+
+    def _check_fresh_source(self, journey):
+        """Read committed reality after locks, not the caller's older RR snapshot.
+
+        A completely uncommitted graph cannot be referenced by another transaction.
+        Mixed durable/pending inventory corrections must be committed and refreshed
+        before review; no context flag or test-mode exemption bypasses this check.
+        """
+        moves = journey.source_move_ids
+        company = journey.company_id
+        self._authorize_read(company, moves)
+        family = self._picking_family(moves.picking_id, company)
+        with self.env.registry.cursor() as fresh_cr:
+            fresh_cr.execute('SET TRANSACTION READ ONLY')
+            fresh_cr.execute('SELECT id FROM stock_move WHERE id IN %s', [tuple(moves.ids) or (0,)])
+            visible_moves = [row[0] for row in fresh_cr.fetchall()]
+            fresh_cr.execute('SELECT id FROM stock_picking WHERE id IN %s', [tuple(family.ids) or (0,)])
+            visible_pickings = [row[0] for row in fresh_cr.fetchall()]
+            if not visible_moves and not visible_pickings:
+                return
+            fresh_env = api.Environment(fresh_cr, self.env.uid, dict(self.env.context,
+                allowed_company_ids=[company.id], active_test=True))
+            if not fresh_env.user.exists():
+                raise UserError('Commit inventory/user setup and refresh before submitting a review.')
+            fresh_engine = fresh_env['gt.transit.engine']
+            fresh_company = fresh_env['res.company'].browse(company.id)
+            fresh_family = fresh_engine._picking_family(fresh_env['stock.picking'].browse(visible_pickings), fresh_company)
+            seeds = fresh_env['stock.move'].browse(visible_moves) | fresh_family.move_ids
+            graph = fresh_engine._graph(seeds, fresh_company)
+            if digest(fresh_engine._snapshot(graph)) != journey.workflow_source_digest:
+                raise UserError('Inventory changed independently or has uncommitted corrections. Commit stock operations, refresh reconciliation and renew the review.')
+
     def _authorize(self, company, records=None):
         if not self.env.user.has_group('gt_stock_transit_reconciliation.group_manager') or company not in self.env.companies:
             raise AccessError('Reconciliation manager and allowed company are required.')
@@ -132,7 +184,7 @@ class Engine(models.AbstractModel):
             frontier = frontier - seen
             if not frontier:
                 break
-            self._authorize(company, frontier)
+            self._authorize_read(company, frontier)
             # Record rules may hide an inconsistent foreign endpoint from an
             # ORM relation. Detect its existence without exposing its identity.
             self.env.cr.execute('''SELECT EXISTS (
@@ -162,6 +214,9 @@ class Engine(models.AbstractModel):
         return seen.sorted('id')
 
     def _lock_sources(self, moves):
+        family = self._picking_family(moves.picking_id, moves.company_id) if moves else self.env['stock.picking']
+        if family:
+            self.env.cr.execute('SELECT id FROM stock_picking WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(family.ids)])
         if moves:
             self.env.cr.execute('SELECT id FROM stock_move WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(sorted(moves.ids))])
         if moves.move_line_ids:
@@ -169,7 +224,7 @@ class Engine(models.AbstractModel):
 
     def _snapshot(self, moves):
         result = []
-        for m in moves:
+        for m in moves.sorted('id'):
             result.append((m.id, m.company_id.id, m.state, m.product_id.id, m.quantity, m.product_uom_qty,
                 m.uom_id.id, m.uom_id.factor, m.product_id.uom_id.id, m.product_id.tracking,
                 m.location_id.id, m.location_dest_id.id, m.location_id.parent_path,
