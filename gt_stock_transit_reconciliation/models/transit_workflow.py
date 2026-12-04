@@ -63,6 +63,7 @@ class Case(models.Model):
     lot_id = fields.Many2one(related='line_id.lot_id')
     source_warehouse_id = fields.Many2one(related='reconciliation_id.source_warehouse_id', store=True)
     destination_warehouse_id = fields.Many2one(related='reconciliation_id.destination_warehouse_id', store=True)
+    deadline_status = fields.Selection(related='reconciliation_id.deadline_status', store=True, index=True)
     evidence_ids = fields.One2many('gt.transit.evidence', 'case_id')
     proposal_ids = fields.One2many('gt.transit.proposal', 'case_id')
     current_proposal_id = fields.Many2one('gt.transit.proposal', readonly=True, ondelete='restrict')
@@ -149,6 +150,8 @@ class Case(models.Model):
             vals.update(name=seq._next(), status='open', reported_at=fields.Datetime.now(),
                 original_quantity=vals.get('quantity', 0), source_revision_original=journey.source_revision,
                 source_revision_current=journey.source_revision)
+            vals['severity'] = 'high' if vals.get('discrepancy_type') in ('damage', 'shortage', 'excess_receipt', 'missing_lot',
+                'unexpected_lot', 'missing_serial', 'unexpected_serial') else 'normal'
             record = super(Case, clean).create(vals)
             record._check_owner(record.responsible_id)
             facts = record._material_facts(journey, record.line_id)

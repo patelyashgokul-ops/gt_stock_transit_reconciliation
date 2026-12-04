@@ -202,6 +202,12 @@ class Journey(models.Model):
         return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.discrepancy', 'view_mode': 'list,form',
                 'domain': [('reconciliation_id', '=', self.id)], 'context': {'default_reconciliation_id': self.id}}
 
+    def action_audit(self):
+        self.ensure_one()
+        self.env['gt.transit.engine']._authorize(self.company_id, self)
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.audit', 'view_mode': 'list,form',
+                'domain': [('reconciliation_id', '=', self.id)]}
+
     def action_revise_deadline(self):
         self.ensure_one()
         self.env['gt.transit.engine']._authorize(self.company_id, self)
