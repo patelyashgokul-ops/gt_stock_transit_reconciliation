@@ -72,7 +72,7 @@ class Case(models.Model):
     disposal_move_ids = fields.Many2many('stock.move', 'gt_transit_case_disposal_rel', check_company=True,
         help='References only: standard Inventory performs every disposal operation.')
     matching_link_id = fields.Many2one('gt.transit.move.link', check_company=True, ondelete='restrict')
-    review_explanation = fields.Text(help='Required for rejection, reopening, or severity override.')
+    review_explanation = fields.Text(groups=GROUP + 'manager', help='Manager draft review notes; required for manual reopening.')
     damage_location = fields.Selection([(x, x.replace('_', ' ').title()) for x in ['destination', 'transit', 'uncertain', 'disposed']])
     discovery_date = fields.Date()
     damage_overlap = fields.Boolean(readonly=True)
@@ -190,6 +190,9 @@ class Case(models.Model):
             'matching_link_id', 'review_explanation', 'disposal_move_ids'}
         if set(vals) - allowed:
             raise AccessError('Use the dedicated workflow actions for assignment, identity and review changes.')
+        if 'review_explanation' in vals:
+            for case in self:
+                case._authorize(manager=True)
         if set(vals) == {'review_explanation'}:
             for case in self:
                 case._authorize(manager=True)

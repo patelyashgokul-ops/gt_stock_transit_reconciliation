@@ -174,6 +174,8 @@ class TestPhase3(TransitCase):
             case.action_assign_investigator(self.outsider.id)
         with self.assertRaises(AccessError):
             case.with_user(self.user).write({'status': 'resolved'})
+        with self.assertRaises(AccessError):
+            case.with_user(self.user).write({'review_explanation': 'Forged reviewer notes', 'description': 'Mixed write'})
         with self.assertRaises(UserError):
             case.action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         case.with_user(self.user).action_start_investigation()
