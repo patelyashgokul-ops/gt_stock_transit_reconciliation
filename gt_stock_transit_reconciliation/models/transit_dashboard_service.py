@@ -11,6 +11,13 @@ ACTIVE_CASES = ['open', 'investigating', 'pending_approval', 'rejected', 'reopen
 class Line(models.Model):
     _inherit = 'gt.transit.reconciliation.line'
     dashboard_active = fields.Boolean(compute='_compute_dashboard_active', store=True, index=True)
+    category_id = fields.Many2one(related='product_id.categ_id', store=True, index=True)
+    source_warehouse_id = fields.Many2one(related='reconciliation_id.source_warehouse_id', store=True, index=True)
+    destination_warehouse_id = fields.Many2one(related='reconciliation_id.destination_warehouse_id', store=True, index=True)
+    physical_status = fields.Selection(related='reconciliation_id.physical_status', store=True, index=True)
+    deadline_status = fields.Selection(related='reconciliation_id.deadline_status', store=True, index=True)
+    aging_bucket = fields.Selection(related='reconciliation_id.aging_bucket', store=True, index=True)
+    responsible_id = fields.Many2one(related='reconciliation_id.responsible_id', store=True)
 
     @api.depends('gross_dispatched', 'dispatch_reversals', 'gross_received', 'receipt_reversals', 'ambiguous', 'invalid_source', 'uom_id')
     def _compute_dashboard_active(self):

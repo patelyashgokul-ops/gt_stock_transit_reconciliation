@@ -11,16 +11,16 @@
     <section class="gt_panel mb-3" t-if="state.options" aria-label="Dashboard filters">
         <div class="gt_filters">
             <label>Company<select class="form-select" t-on-change="changeCompany" t-att-value="state.filters.company_id">
-                <option t-foreach="state.options.companies" t-as="company" t-key="company.id" t-att-value="company.id" t-esc="company.display_name"/>
+                <option t-foreach="state.options.companies" t-as="company" t-key="company.id" t-att-value="company.id" t-out="company.display_name"/>
             </select></label>
-            <label t-foreach="selects" t-as="filter" t-key="filter[0]"><t t-esc="filter[1]"/>
+            <label t-foreach="selects" t-as="filter" t-key="filter[0]"><t t-out="filter[1]"/>
                 <select class="form-select" t-att-value="state.filters[filter[0]] || ''" t-on-change="(ev) => this.changeFilter(filter[0], ev)">
-                    <option value="">All</option><option t-foreach="state.options[filter[2]]" t-as="option" t-key="option.id" t-att-value="option.id" t-esc="option.display_name"/>
+                    <option value="">All</option><option t-foreach="state.options[filter[2]]" t-as="option" t-key="option.id" t-att-value="option.id" t-out="option.display_name"/>
                 </select>
             </label>
-            <label t-foreach="statusSelects" t-as="filter" t-key="filter[0]"><t t-esc="filter[1]"/>
+            <label t-foreach="statusSelects" t-as="filter" t-key="filter[0]"><t t-out="filter[1]"/>
                 <select class="form-select" t-att-value="state.filters[filter[0]] || ''" t-on-change="(ev) => this.changeFilter(filter[0], ev)">
-                    <option value="">All</option><option t-foreach="state.options[filter[2]]" t-as="option" t-key="option[0]" t-att-value="option[0]" t-esc="option[1]"/>
+                    <option value="">All</option><option t-foreach="state.options[filter[2]]" t-as="option" t-key="option[0]" t-att-value="option[0]" t-out="option[1]"/>
                 </select>
             </label>
             <label>Dispatch from (UTC)<input type="date" class="form-control" t-att-value="state.filters.date_from || ''" t-on-change="(ev) => this.changeFilter('date_from', ev)"/></label>
@@ -30,54 +30,54 @@
         <small class="d-block mt-2 text-muted">Dates select journeys with a completed dispatch in the inclusive UTC date range. Current status includes all attributable receipts. This is not an historical as-of report. Choices show up to 200 accessible records.</small>
     </section>
     <div t-if="state.loading" class="gt_panel text-center" role="status"><i class="fa fa-spinner fa-spin me-2"/>Loading transit snapshots…</div>
-    <div t-elif="state.error" class="alert alert-danger" role="alert"><t t-esc="state.error"/><button class="btn btn-link" t-on-click="() => this.initialize(state.filters.company_id)">Retry</button></div>
+    <div t-elif="state.error" class="alert alert-danger" role="alert"><t t-out="state.error"/><button class="btn btn-link" t-on-click="() => this.initialize(state.filters.company_id)">Retry</button></div>
     <t t-elif="state.data">
         <div t-if="state.data.stale" class="alert alert-warning" role="status">Snapshot freshness is incomplete or older than two hours. Refresh reloads stored data; managers can review synchronization separately.</div>
         <div t-if="!state.data.kpis.total" class="gt_panel mb-3"><h2>No reconciliations in this scope</h2><p>Review filters, configure route policies, then enable synchronization or run a bounded historical scan for older completed dispatches.</p></div>
         <section class="gt_kpis" aria-label="Operational key indicators">
             <button t-foreach="cards" t-as="card" t-key="card[0]" t-attf-class="gt_kpi gt_#{card[0]}" t-on-click="() => this.drill(card[0])" t-att-title="card[1]">
-                <i t-attf-class="fa #{card[2]}" aria-hidden="true"/><span t-esc="card[1]"/><strong t-esc="state.data.kpis[card[0]]"/>
+                <i t-attf-class="fa #{card[2]}" aria-hidden="true"/><span t-out="card[1]"/><strong t-out="state.data.kpis[card[0]]"/>
             </button>
         </section>
         <p class="text-muted small mt-2">Journey and case counts are distinct. Status subsets may overlap; quantities across products are never added.</p>
         <section t-if="state.data.capabilities.financial" class="gt_panel my-3" aria-label="Estimated financial exposure">
             <h2>Estimated outstanding stock value</h2><p>Physically outstanding stock × company product cost. An estimate, not confirmed financial loss or an accounting valuation.</p>
             <div t-foreach="state.data.financial" t-as="financial" t-key="financial.currency_id">
-                <div class="gt_financial"><button class="btn text-start" t-on-click="() => this.drill('financial')"><span>Known outstanding · <t t-esc="financial.currency"/></span><strong t-esc="money(financial.known_value, financial.currency_id)"/></button>
-                <div><span>Known definitely overdue subset</span><strong t-esc="money(financial.known_overdue_value, financial.currency_id)"/></div>
-                <div><span>Lines missing reliable cost</span><strong t-esc="financial.missing_cost_count"/></div></div>
-                <div t-if="financial.missing_cost_count || financial.uncertain_count || financial.excluded_count" class="alert alert-warning">Incomplete estimate: <t t-esc="financial.missing_cost_count"/> missing-cost lines; <t t-esc="financial.uncertain_count"/> uncertain lines; <t t-esc="financial.excluded_count"/> ownership exclusions.</div>
-                <small><t t-esc="financial.cost_basis"/>. Oldest cost check: <t t-esc="date(financial.oldest_checked_at)"/>. Source coverage also depends on synchronization health.</small>
+                <div class="gt_financial"><button class="btn text-start" t-on-click="() => this.drill('financial')"><span>Known outstanding · <t t-out="financial.currency"/></span><strong t-out="money(financial.known_value, financial.currency_id)"/></button>
+                <div><span>Known definitely overdue subset</span><strong t-out="money(financial.known_overdue_value, financial.currency_id)"/></div>
+                <div><span>Lines missing reliable cost</span><strong t-out="financial.missing_cost_count"/></div></div>
+                <div t-if="financial.missing_cost_count || financial.uncertain_count || financial.excluded_count" class="alert alert-warning">Incomplete estimate: <t t-out="financial.missing_cost_count"/> missing-cost lines; <t t-out="financial.uncertain_count"/> uncertain lines; <t t-out="financial.excluded_count"/> ownership exclusions.</div>
+                <small><t t-out="financial.cost_basis"/>. Oldest cost check: <t t-out="date(financial.oldest_checked_at)"/>. Source coverage also depends on synchronization health.</small>
             </div>
         </section>
         <div class="gt_columns my-3">
             <section class="gt_panel"><h2>Outstanding journey aging</h2><p class="small text-muted">One bucket per active journey, based on the oldest reliably attributable outstanding dispatch. Uncertain attribution remains unknown.</p>
                 <button t-foreach="state.data.aging" t-as="bucket" t-key="bucket.key" class="gt_bar_row" t-on-click="() => this.drill('aging', bucket.key)" t-att-title="bucket.label + ': ' + bucket.count + ' journeys; ' + bucket.percent + '%'">
-                    <span t-esc="bucket.label"/><span class="gt_bar_track"><span t-att-style="'width:' + bucket.percent + '%'"/></span><strong><t t-esc="bucket.count"/> · <t t-esc="bucket.percent"/>%</strong>
-                </button><p t-if="!state.data.aging_population">No active journeys in this scope.</p><small>Oldest aging snapshot: <t t-esc="date(state.data.oldest_aging_snapshot)"/></small>
+                    <span t-out="bucket.label"/><span class="gt_bar_track"><span t-att-style="'width:' + bucket.percent + '%'"/></span><strong><t t-out="bucket.count"/> · <t t-out="bucket.percent"/>%</strong>
+                </button><p t-if="!state.data.aging_population">No active journeys in this scope.</p><small>Oldest aging snapshot: <t t-out="date(state.data.oldest_aging_snapshot)"/></small>
             </section>
-            <section class="gt_panel"><h2>Open cases by detection type</h2><button class="gt_case_row" t-foreach="state.data.categories" t-as="category" t-key="category.key" t-on-click="() => this.drill('category', category.key)"><span t-esc="category.label"/><strong t-esc="category.count"/></button>
-                <p t-if="!state.data.categories.length">No active discrepancy cases.</p><div class="d-flex flex-wrap gap-2 mt-3"><span t-foreach="state.data.case_states" t-as="status" t-key="status.key" class="badge text-bg-secondary"><t t-esc="label(status.key)"/>: <t t-esc="status.count"/></span></div>
+            <section class="gt_panel"><h2>Open cases by detection type</h2><button class="gt_case_row" t-foreach="state.data.categories" t-as="category" t-key="category.key" t-on-click="() => this.drill('category', category.key)"><span t-out="category.label"/><strong t-out="category.count"/></button>
+                <p t-if="!state.data.categories.length">No active discrepancy cases.</p><div class="d-flex flex-wrap gap-2 mt-3"><span t-foreach="state.data.case_states" t-as="status" t-key="status.key" class="badge text-bg-secondary"><t t-out="label(status.key)"/>: <t t-out="status.count"/></span></div>
                 <small>Case counts describe investigations, not inventory loss.</small>
             </section>
         </div>
         <section class="gt_panel my-3"><div class="d-flex justify-content-between gap-2 flex-wrap"><h2>Warehouse route performance</h2><label>Sort by <select class="form-select" t-on-change="(ev) => { this.state.sort = ev.target.value; }"><option value="total">Total journeys</option><option value="active">Active journeys</option><option value="overdue">Overdue journeys</option></select></label></div>
             <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Source → destination</th><th>Total</th><th>Active</th><th>Matched</th><th>Overdue</th><th>Possibly overdue</th><th>Open cases</th><th>Completed on time / late</th><th>On-time rate</th><th>Uncertain completions</th></tr></thead>
-            <tbody><tr t-foreach="routes" t-as="route" t-key="route.source_id + ':' + route.destination_id"><td><t t-esc="route.source"/> → <t t-esc="route.destination"/></td>
-                <td t-foreach="['total','active','matched','overdue','possibly_overdue']" t-as="metric" t-key="metric"><button class="btn btn-link p-0" t-on-click="() => this.drill(metric, null, route)" t-esc="route[metric] || 0"/></td>
-                <td t-esc="route.open_cases || 0"/><td><t t-esc="route.on_time || 0"/> / <t t-esc="route.late || 0"/></td><td t-esc="route.on_time_rate === null ? 'Not available' : route.on_time_rate + '%'"/><td t-esc="route.uncertain || 0"/>
+            <tbody><tr t-foreach="routes" t-as="route" t-key="route.source_id + ':' + route.destination_id"><td><t t-out="route.source"/> → <t t-out="route.destination"/></td>
+                <td t-foreach="['total','active','matched','overdue','possibly_overdue']" t-as="metric" t-key="metric"><button class="btn btn-link p-0" t-on-click="() => this.drill(metric, null, route)" t-out="route[metric] || 0"/></td>
+                <td t-out="route.open_cases || 0"/><td><t t-out="route.on_time || 0"/> / <t t-out="route.late || 0"/></td><td t-out="route.on_time_rate === null ? 'Not available' : route.on_time_rate + '%'"/><td t-out="route.uncertain || 0"/>
             </tr></tbody></table></div><small>Only reliable completed outcomes enter the on-time denominator. Routes show up to 200 groups.</small>
         </section>
         <div class="gt_columns my-3"><section class="gt_panel"><h2>Investigator workload</h2><div class="table-responsive"><table class="table"><thead><tr><th>Investigator</th><th>Active</th><th>High priority</th><th>Past due</th><th>Pending</th><th>Reopened</th><th>Oldest case</th></tr></thead><tbody>
-            <tr t-foreach="state.data.workload" t-as="person" t-key="person.id"><td><button class="btn btn-link p-0" t-on-click="() => this.drill('investigator', person.id)" t-esc="person.name"/></td><td t-esc="person.active || 0"/><td t-esc="person.high || 0"/><td t-esc="person.overdue || 0"/><td t-esc="person.pending || 0"/><td t-esc="person.reopened || 0"/><td t-esc="date(person.oldest)"/></tr>
+            <tr t-foreach="state.data.workload" t-as="person" t-key="person.id"><td><button class="btn btn-link p-0" t-on-click="() => this.drill('investigator', person.id)" t-out="person.name"/></td><td t-out="person.active || 0"/><td t-out="person.high || 0"/><td t-out="person.overdue || 0"/><td t-out="person.pending || 0"/><td t-out="person.reopened || 0"/><td t-out="date(person.oldest)"/></tr>
         </tbody></table></div><small>Authorized active cases only. Counts do not rank employee performance.</small></section>
-        <section class="gt_panel"><h2>Synchronization health</h2><p class="fw-bold text-capitalize"><i class="fa fa-info-circle me-2"/><t t-esc="label(state.data.health.state)"/></p><p>Scope: <t t-esc="state.data.health.scope"/></p><p>Pending work: <t t-esc="state.data.health.pending"/> · Failed work: <t t-esc="state.data.health.failed"/> · Business warnings: <t t-esc="state.data.health.warnings"/></p><p>Latest successful refresh in cohort: <t t-esc="date(state.data.health.last_success)"/></p><button t-if="state.data.capabilities.administration" class="btn btn-secondary" t-on-click="syncHistory">Review synchronization work</button></section></div>
+        <section class="gt_panel"><h2>Synchronization health</h2><p class="fw-bold text-capitalize"><i class="fa fa-info-circle me-2"/><t t-out="label(state.data.health.state)"/></p><p>Scope: <t t-out="state.data.health.scope"/></p><p>Pending work: <t t-out="state.data.health.pending"/> · Failed work: <t t-out="state.data.health.failed"/> · Business warnings: <t t-out="state.data.health.warnings"/></p><p>Latest successful refresh in cohort: <t t-out="date(state.data.health.last_success)"/></p><button t-if="state.data.capabilities.administration" class="btn btn-secondary" t-on-click="syncHistory">Review synchronization work</button></section></div>
         <section class="gt_panel my-3"><div class="d-flex justify-content-between"><h2>Attention required · first 30</h2><button class="btn btn-link" t-on-click="() => this.drill('attention')">View all</button></div><p class="small text-muted">Unmatched and inconsistent facts first, then definite delays, high-priority cases, possible delays, approaching deadlines and other active stock. No default date cutoff.</p>
             <div class="table-responsive"><table class="table"><thead><tr><th>Journey</th><th>Source → destination</th><th>Physical status</th><th>Deadline</th><th>Age hours (bound if uncertain)</th><th>Oldest dispatch</th><th>Open cases</th><th>Responsible</th><th>Warnings</th></tr></thead><tbody>
-            <tr t-foreach="state.data.attention" t-as="row" t-key="row.id"><td><button class="btn btn-link p-0" t-on-click="() => this.openRecord(row.id)" t-esc="row.name"/></td><td><t t-esc="row.source_warehouse_id[1] || 'Unknown'"/> → <t t-esc="row.destination_warehouse_id[1] || 'Unknown'"/></td><td t-esc="label(row.physical_status)"/><td t-esc="label(row.deadline_status)"/><td t-esc="Math.round(row.age_hours)"/><td t-esc="date(row.oldest_outstanding_at)"/><td t-esc="row.open_case_count"/><td t-esc="row.responsible_id[1] || 'Unassigned'"/><td t-esc="row.aging_warning || row.sync_warning || ''"/></tr>
+            <tr t-foreach="state.data.attention" t-as="row" t-key="row.id"><td><button class="btn btn-link p-0" t-on-click="() => this.openRecord(row.id)" t-out="row.name"/></td><td><t t-out="row.source_warehouse_id[1] || 'Unknown'"/> → <t t-out="row.destination_warehouse_id[1] || 'Unknown'"/></td><td t-out="label(row.physical_status)"/><td t-out="label(row.deadline_status)"/><td t-out="Math.round(row.age_hours)"/><td t-out="date(row.oldest_outstanding_at)"/><td t-out="row.open_case_count"/><td t-out="row.responsible_id[1] || 'Unassigned'"/><td t-out="row.aging_warning || row.sync_warning || ''"/></tr>
             </tbody></table></div><p t-if="!state.data.attention.length">No journeys require attention in this scope.</p>
         </section>
-        <footer class="small text-muted">Calculated from stored snapshots at <t t-esc="date(state.data.calculated_at)"/>. Apply the same filters when comparing native reports or exports.</footer>
+        <footer class="small text-muted">Calculated from stored snapshots at <t t-out="date(state.data.calculated_at)"/>. Apply the same filters when comparing native reports or exports.</footer>
     </t>
     </main>
 </div>
