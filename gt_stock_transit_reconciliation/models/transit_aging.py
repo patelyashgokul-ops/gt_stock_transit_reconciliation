@@ -113,6 +113,8 @@ class Journey(models.Model):
         if chronology:
             warning.append('Future source timestamp or inconsistent dispatch/receipt chronology; review required.')
         confidence = 'mixed' if exact and uncertain else 'uncertain' if uncertain else 'exact' if times or completed else 'unknown'
+        if completed and len(set(dispatches.mapped('movement_at'))) > 1:
+            confidence = 'uncertain'
         if chronology:
             confidence = 'uncertain'
         relevant = dispatches if completed else outstanding_links

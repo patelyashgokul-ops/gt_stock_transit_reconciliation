@@ -3,7 +3,7 @@
 Inputs are UTC-naive Odoo datetimes or timezone-aware datetimes. No clock or
 stock mutation is performed here. Bounds never imply FIFO consumption.
 """
-from datetime import timezone
+from datetime import timedelta, timezone
 
 
 def utc(value):
@@ -35,6 +35,6 @@ def deadline_status(reference, deadlines, warning_hours, *, dispatched=True,
         return 'completed_late' if reference > latest else 'completed_on_time'
     if reference > earliest:
         return 'possibly_overdue' if uncertain else 'overdue'
-    if reference >= earliest - __import__('datetime').timedelta(hours=warning_hours):
+    if reference >= earliest - timedelta(hours=warning_hours):
         return 'approaching'
     return 'within'

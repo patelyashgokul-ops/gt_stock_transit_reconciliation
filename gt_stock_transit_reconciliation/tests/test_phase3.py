@@ -1,0 +1,348 @@
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
+
+from odoo.exceptions import AccessError, UserError, ValidationError
+from odoo.tests.common import new_test_user
+from psycopg2 import IntegrityError
+
+from .common import TransitCase
+from ..models.aging import bucket, elapsed, deadline_status
+
+
+class TestPhase3(TransitCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.reviewer = new_test_user(cls.env, login='p3_reviewer', groups='gt_stock_transit_reconciliation.group_manager',
+            company_id=cls.a.id, company_ids=[(6, 0, [cls.a.id])])
+        cls.policy = cls.env['gt.transit.route.policy'].with_user(cls.manager).create({
+            'name': '48 elapsed hours', 'company_id': cls.a.id, 'source_warehouse_id': cls.wa.id,
+            'destination_warehouse_id': cls.w2.id, 'transit_location_id': cls.company_transit.id,
+            'duration_hours': 48, 'warning_hours': 12, 'responsible_id': cls.user.id})
+        cls.reason = cls.env['gt.transit.reason'].with_user(cls.manager).create({
+            'name': 'Investigated difference', 'code': 'P3_REASON', 'evidence_required': True})
+
+    def sync(self, move):
+        return self.env['gt.transit.engine'].with_user(self.manager)._sync_moves(move.with_user(self.manager))
+
+    def route(self, quantity=10, received=0):
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, quantity)
+        receipt = self.env['stock.move'].create({'company_id': self.a.id, 'product_id': self.product.id,
+            'uom_id': self.product.uom_id.id, 'product_uom_qty': quantity, 'location_id': self.company_transit.id,
+            'location_dest_id': self.w2.lot_stock_id.id, 'move_orig_ids': [(6, 0, dispatch.ids)]})
+        receipt._action_confirm(merge=False)
+        if received:
+            self.env['stock.move.line'].create({'move_id': receipt.id, 'company_id': self.a.id,
+                'product_id': self.product.id, 'uom_id': self.product.uom_id.id, 'quantity': received,
+                'location_id': self.company_transit.id, 'location_dest_id': self.w2.lot_stock_id.id})
+            receipt.picked = True
+            receipt._action_done()
+        journey = self.sync(dispatch)
+        return journey, dispatch, receipt
+
+    def case(self, journey=None, kind='shortage', quantity=10):
+        journey = journey or self.route()[0]
+        return self.env['gt.transit.discrepancy'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'line_id': journey.line_ids[:1].id, 'discrepancy_type': kind,
+            'quantity': quantity, 'uom_id': self.product.uom_id.id, 'responsible_id': self.user.id,
+            'description': 'Carrier and warehouse investigation.'})
+
+    def evidence(self, case):
+        attachment = self.env['ir.attachment'].with_user(self.user).create({'name': 'carrier.txt', 'raw': b'Carrier signed report',
+            'res_model': case._name, 'res_id': case.id})
+        return self.env['gt.transit.evidence'].with_user(self.user).create({'case_id': case.id,
+            'attachment_id': attachment.id, 'category': 'transport', 'description': 'Signed carrier report'})
+
+    def prepare(self, case=None, quantity=10, resolution='confirmed_loss'):
+        case = (case or self.case()).with_user(self.user)
+        case.action_start_investigation()
+        self.evidence(case)
+        case.write({'reason_id': self.reason.id, 'root_cause': 'Carrier confirms the affected units.',
+            'resolution_type': resolution, 'proposed_quantity': quantity, 'proposed_resolution': 'Administrative decision; no stock correction.'})
+        return case
+
+    def test_p3_01_04_route_validation(self):
+        self.assertEqual(self.policy.duration_hours, 48)
+        for vals in [{'duration_hours': 0}, {'duration_hours': -1}, {'warning_hours': -1}, {'warning_hours': 49}]:
+            with self.assertRaises((IntegrityError, ValidationError)), self.cr.savepoint():
+                self.policy.write(vals)
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.policy.write({'company_id': self.b.id})
+
+    def test_p3_05_06_missing_conflicting_policy(self):
+        journey, _, _ = self.route()
+        self.policy.active = False
+        # Existing commitments survive archival. A new dispatch receives no guessed deadline.
+        new = self.route()[0]
+        self.assertFalse(new.expected_arrival_at)
+        self.assertEqual(new.deadline_status, 'no_policy')
+        self.assertIn('Missing', new.aging_warning)
+        with patch.object(type(journey), '_select_policy', return_value=self.policy | self.policy.copy({'active': False})):
+            journey._refresh_aging()
+        self.assertIn('Conflicting', journey.aging_warning)
+
+    def test_p3_07_08_actual_timestamp_snapshot(self):
+        journey, dispatch, _ = self.route()
+        snapshot = journey.policy_snapshot_ids
+        self.assertEqual(snapshot.expected_at, dispatch.date + timedelta(hours=48))
+        self.policy.duration_hours = 72
+        journey.action_refresh()
+        self.assertEqual(snapshot.duration_hours, 48)
+        self.assertEqual(journey.expected_arrival_at, dispatch.date + timedelta(hours=48))
+
+    def test_p3_09_10_deadline_revision(self):
+        journey, dispatch, _ = self.route()
+        journey._refresh_aging(dispatch.date + timedelta(hours=49))
+        snapshot = journey.policy_snapshot_ids
+        self.assertTrue(snapshot.ever_overdue)
+        wizard = self.env['gt.transit.deadline.wizard'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'snapshot_id': snapshot.id,
+            'expected_at': snapshot.expected_at + timedelta(hours=24), 'justification': 'Carrier operational route change.'})
+        with self.assertRaises(AccessError):
+            wizard.with_user(self.user).action_apply()
+        old = snapshot.expected_at
+        wizard.action_apply()
+        self.assertTrue(snapshot.ever_overdue)
+        audit = self.env['gt.transit.audit'].search([('reconciliation_id', '=', journey.id), ('event_type', '=', 'deadline_revision')])
+        self.assertEqual(audit.previous_value, str(old))
+
+    def test_p3_11_15_elapsed_boundaries(self):
+        start = datetime(2026, 1, 1)
+        self.assertEqual(elapsed(start, start + timedelta(hours=72)), 72)
+        aware = start.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30)))
+        self.assertEqual(elapsed(aware, start + timedelta(hours=1)), 1)
+        for value, result in [(0, '0_3'), (71.999, '0_3'), (72, '3_8'), (192, '8_16'), (384, '16_31'), (744, '31_plus')]:
+            self.assertEqual(bucket(value), result)
+        end = start + timedelta(hours=48)
+        for hours, result in [(35.999, 'within'), (36, 'approaching'), (48, 'approaching'), (48.001, 'overdue')]:
+            self.assertEqual(deadline_status(start + timedelta(hours=hours), [end], 12), result)
+
+    def test_p3_16_completed_clock_stops(self):
+        journey, dispatch, receipt = self.route(received=10)
+        journey._refresh_aging(receipt.date + timedelta(hours=100))
+        duration = journey.actual_duration_hours
+        journey._refresh_aging(receipt.date + timedelta(hours=200))
+        self.assertEqual(journey.actual_duration_hours, duration)
+        self.assertEqual(journey.completion_at, receipt.date)
+
+    def test_p3_17_20_multiple_dispatch_uncertainty(self):
+        journey, dispatch, _ = self.route()
+        second = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 5)
+        # Actual same backorder family simulated by a shared picking anchor is covered
+        # in native Phase 2 tests; this test exercises the aging service's pooled inputs.
+        line = journey.line_ids
+        dispatch.date = dispatch.date - timedelta(days=2)
+        link = journey.move_link_ids.filtered(lambda l: l.contribution_type == 'dispatch')
+        link.sudo().write({'movement_at': dispatch.date})
+        link.sudo().copy({'allocation_key': 'p3-second', 'move_id': second.id, 'move_line_id': second.move_line_ids.id,
+                   'normalized_quantity': 5, 'movement_at': second.date}).sudo()
+        line.sudo().write({'gross_dispatched': 15, 'gross_received': 10})
+        journey._refresh_aging(second.date + timedelta(hours=49))
+        self.assertEqual(journey.aging_confidence, 'uncertain')
+        self.assertEqual(journey.aging_bucket, 'unknown')
+        self.assertEqual(journey.deadline_status, 'possibly_overdue')
+        self.assertGreater(journey.age_hours, journey.youngest_age_hours)
+        journey._refresh_aging(dispatch.date - timedelta(hours=1))
+        self.assertIn('Future', journey.aging_warning)
+        self.assertGreaterEqual(journey.age_hours, 0)
+
+    def test_p3_21_22_26_27_detection_identity(self):
+        self.policy.auto_create_cases = True
+        journey, dispatch, receipt = self.route()
+        self.assertFalse(journey.discrepancy_ids)
+        receipt._action_cancel()
+        journey.action_refresh()
+        cases = journey.discrepancy_ids
+        self.assertEqual(len(cases), 1)
+        self.assertEqual(cases.discrepancy_type, 'shortage')
+        self.assertEqual(cases.quantity, 10)
+        before = (cases.ids, cases.case_revision, len(cases.activity_ids), self.env['gt.transit.audit'].search_count([('discrepancy_id', '=', cases.id)]))
+        journey.action_refresh()
+        self.assertEqual(before, (journey.discrepancy_ids.ids, cases.case_revision, len(cases.activity_ids), self.env['gt.transit.audit'].search_count([('discrepancy_id', '=', cases.id)])))
+
+    def test_p3_28_32_assignment_and_transitions(self):
+        case = self.case()
+        self.assertEqual(case.status, 'open')
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            case.action_assign_investigator(self.outsider.id)
+        with self.assertRaises(AccessError):
+            case.with_user(self.user).write({'status': 'resolved'})
+        with self.assertRaises(UserError):
+            case.action_approve_resolution()
+        case.with_user(self.user).action_start_investigation()
+        self.assertEqual(case.status, 'investigating')
+        with self.assertRaises(UserError):
+            case.action_start_investigation()
+
+    def test_p3_33_required_evidence(self):
+        case = self.case().with_user(self.user)
+        case.action_start_investigation()
+        case.write({'reason_id': self.reason.id, 'root_cause': 'Unknown carton location', 'resolution_type': 'confirmed_loss',
+                    'proposed_quantity': 10, 'proposed_resolution': 'Loss acknowledgment.'})
+        with self.assertRaises(ValidationError):
+            case.action_submit_resolution()
+        self.assertFalse(case.proposal_ids)
+        self.assertEqual(case.status, 'investigating')
+
+    def test_p3_34_37_evidence_protection(self):
+        case = self.prepare()
+        evidence = case.evidence_ids
+        foreign = self.env['ir.attachment'].sudo().create({'name': 'foreign', 'raw': b'private', 'res_model': 'res.company', 'res_id': self.b.id})
+        with self.assertRaises((AccessError, ValidationError)), self.cr.savepoint():
+            self.env['gt.transit.evidence'].with_user(self.user).create({'case_id': case.id, 'attachment_id': foreign.id, 'description': 'Invalid'})
+        for vals in [{'raw': b'replaced'}, {'public': True}, {'res_id': 0}, {'access_token': 'public'}]:
+            with self.assertRaises(AccessError):
+                evidence.attachment_id.with_user(self.user).write(vals)
+        case.action_submit_resolution()
+        with self.assertRaises(UserError):
+            evidence.action_supersede()
+        with self.assertRaises(AccessError):
+            evidence.write({'description': 'changed'})
+        case.with_user(self.reviewer).action_approve_resolution()
+        with self.assertRaises(AccessError):
+            evidence.attachment_id.unlink()
+
+    def test_p3_38_43_independent_approval_and_rejection(self):
+        case = self.prepare().with_user(self.manager)
+        case.action_submit_resolution()
+        with self.assertRaises(AccessError):
+            case.with_user(self.user).action_approve_resolution()
+        with self.assertRaises(AccessError):
+            case.action_approve_resolution()
+        with self.assertRaises(ValidationError):
+            case.with_user(self.reviewer)._review(False, '')
+        case.with_user(self.reviewer)._review(False, 'Carrier evidence needs further validation.')
+        self.assertEqual(case.status, 'rejected')
+        rejected = case.current_proposal_id
+        case.with_user(self.user).action_start_investigation()
+        case.with_user(self.user).action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        self.assertEqual(rejected.decision, 'rejected')
+        self.assertEqual(case.status, 'resolved')
+        self.assertEqual(case.current_proposal_id.reviewed_by, self.reviewer)
+
+    def test_p3_44_stale_stock_blocks_approval(self):
+        case = self.prepare()
+        case.action_submit_resolution()
+        source = case.reconciliation_id.source_move_ids[:1]
+        source.date += timedelta(seconds=1)
+        with self.assertRaises(UserError):
+            case.with_user(self.reviewer).action_approve_resolution()
+        self.assertEqual(case.current_proposal_id.decision, 'pending')
+        self.assertEqual(case.status, 'pending_approval')
+
+    def test_p3_45_stale_evidence_blocks_approval(self):
+        case = self.prepare()
+        case.action_submit_resolution()
+        # Simulates storage corruption outside supported ORM; users cannot do this.
+        self.cr.execute('UPDATE gt_transit_evidence SET checksum=%s WHERE id=%s', ['corrupt', case.evidence_ids.id])
+        case.evidence_ids.invalidate_recordset()
+        with self.assertRaises(ValidationError):
+            case.with_user(self.reviewer).action_approve_resolution()
+        self.assertFalse(case.reviewer_id)
+
+    def test_p3_46_49_partial_resolution(self):
+        case = self.prepare(quantity=4)
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        self.assertEqual(case.approved_quantity, 4)
+        self.assertEqual(case.remaining_quantity, 6)
+        self.assertEqual(case.actual_outstanding, 10)
+        self.assertEqual(case.status, 'reopened')
+        case.action_start_investigation()
+        case.write({'proposed_quantity': 7})
+        with self.assertRaises(ValidationError):
+            case.action_submit_resolution()
+
+    def test_p3_50_51_damage_does_not_deduct_receipts(self):
+        journey = self.route(received=10)[0]
+        vals = {'reconciliation_id': journey.id, 'line_id': journey.line_ids.id, 'discrepancy_type': 'damage',
+                'quantity': 2, 'uom_id': self.product.uom_id.id, 'responsible_id': self.user.id,
+                'description': 'Two crushed units received.', 'damage_location': 'destination', 'discovery_date': fields.Date.today()}
+        first = self.env['gt.transit.discrepancy'].with_user(self.manager).create(vals)
+        case = self.prepare(first, 2, 'confirmed_damage')
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        self.assertEqual(journey.line_ids.gross_received, 10)
+        self.assertEqual(journey.line_ids.outstanding, 0)
+        second = self.env['gt.transit.discrepancy'].with_user(self.manager).create(vals)
+        self.assertTrue(second.damage_overlap)
+        self.assertTrue(first.damage_overlap)
+
+    def test_p3_52_56_late_receipt_reopens(self):
+        journey, dispatch, _ = self.route()
+        case = self.prepare(self.case(journey))
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        approved = case.current_proposal_id
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        receipt.move_orig_ids = dispatch
+        journey.action_refresh()
+        self.assertEqual(journey.line_ids.outstanding, 0)
+        self.assertEqual(case.status, 'reopened')
+        self.assertTrue(case.late_receipt_review)
+        self.assertEqual(approved.decision, 'approved')
+        count = self.env['gt.transit.audit'].search_count([('discrepancy_id', '=', case.id)])
+        journey.action_refresh()
+        self.assertEqual(self.env['gt.transit.audit'].search_count([('discrepancy_id', '=', case.id)]), count)
+
+    def test_p3_55_unrelated_policy_change_does_not_reopen(self):
+        case = self.prepare()
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        revision = case.reconciliation_id.source_revision
+        self.policy.warning_hours = 5
+        case.reconciliation_id.action_refresh()
+        self.assertEqual(case.status, 'resolved')
+        self.assertEqual(case.reconciliation_id.source_revision, revision)
+
+    def test_p3_57_60_activities_audit_actor(self):
+        case = self.case()
+        self.assertEqual(case.activity_ids.user_id, self.user)
+        count = len(case.activity_ids)
+        case.action_assign_investigator(self.user.id)
+        self.assertEqual(len(case.activity_ids), count)
+        case.with_user(self.user).action_start_investigation()
+        event = self.env['gt.transit.audit'].search([('discrepancy_id', '=', case.id), ('event_type', '=', 'investigation_started')])
+        self.assertEqual(event.actor_id, self.user)
+        with self.assertRaises(AccessError):
+            event.with_user(self.manager).write({'actor_id': self.manager.id})
+        with self.assertRaises(AccessError):
+            self.env['gt.transit.audit'].with_user(self.user).create({'event_type': 'fake'})
+
+    def test_p3_61_62_case_chatter_activity_company_boundary(self):
+        case = self.prepare()
+        self.env['res.users'].browse(self.user.id).write({'company_id': self.b.id, 'company_ids': [(6, 0, [self.b.id])]})
+        for record, names in [(case, ['name']), (case.evidence_ids, ['description']), (case.activity_ids, ['summary'])]:
+            with self.assertRaises(AccessError):
+                record.with_user(self.user).with_context(allowed_company_ids=[self.b.id]).read(names)
+        with self.assertRaises(AccessError):
+            case.with_user(self.outsider).message_post(body='Unauthorized')
+
+    def test_p3_67_failed_submission_rolls_back(self):
+        case = self.prepare()
+        with patch.object(type(case), '_activity', side_effect=ValidationError('Controlled activity failure')):
+            with self.assertRaises(ValidationError):
+                case.action_submit_resolution()
+        self.assertEqual(case.status, 'investigating')
+        self.assertFalse(case.proposal_ids)
+
+    def test_p3_68_70_stock_invariants(self):
+        case = self.prepare()
+        def fingerprints():
+            values = []
+            for table in ('stock_move', 'stock_move_line', 'stock_quant', 'account_move', 'account_move_line'):
+                self.cr.execute('SELECT to_regclass(%s)', [table])
+                if self.cr.fetchone()[0]:
+                    self.cr.execute('SELECT md5(COALESCE(string_agg(t::text, %s ORDER BY id), %s)) FROM ' + table + ' t', ['', ''])
+                    values.append((table, self.cr.fetchone()[0]))
+            return values
+        self.env.flush_all()
+        before = fingerprints()
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        self.env.flush_all()
+        self.assertEqual(before, fingerprints())
+
+
+from odoo import fields

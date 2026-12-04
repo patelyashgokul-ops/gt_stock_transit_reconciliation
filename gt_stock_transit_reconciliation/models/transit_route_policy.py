@@ -22,6 +22,19 @@ class Policy(models.Model):
     _duration_valid = models.Constraint('CHECK(duration_hours > 0 AND warning_hours >= 0 AND warning_hours <= duration_hours)', 'Invalid elapsed duration or warning threshold.')
     _active_route_unique = models.UniqueIndex('(company_id, source_warehouse_id, destination_warehouse_id, transit_location_id) WHERE active')
 
+    @api.model_create_multi
+    def create(self, vals_list):
+        prepared = []
+        for incoming in vals_list:
+            vals = dict(incoming)
+            if 'revision' in vals:
+                raise AccessError('Policy revision is system managed.')
+            if 'duration_display' in vals:
+                vals['duration_hours'] = vals.pop('duration_display') * (24 if vals.get('duration_unit') == 'days' else 1)
+            vals['revision'] = 1
+            prepared.append(vals)
+        return super().create(prepared)
+
     @api.depends('duration_hours', 'duration_unit')
     def _compute_duration_display(self):
         for record in self:
