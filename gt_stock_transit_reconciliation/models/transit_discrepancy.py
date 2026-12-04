@@ -14,7 +14,7 @@ class Case(models.Model):
     reason_id = fields.Many2one('gt.transit.reason', check_company=True)
     responsible_id = fields.Many2one('res.users', check_company=True, index=True)
     reported_at = fields.Datetime(default=fields.Datetime.now, readonly=True)
-    quantity = fields.Float()
+    quantity = fields.Float(aggregator=False)
     uom_id = fields.Many2one('uom.uom')
     description = fields.Text()
     proposed_resolution = fields.Text()
