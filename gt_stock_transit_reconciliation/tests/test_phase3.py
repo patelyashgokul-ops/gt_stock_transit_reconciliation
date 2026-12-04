@@ -676,5 +676,48 @@ class TestPhase3(TransitCase):
         posted = case.message_post(body='New private investigation after role revocation.')
         self.assertFalse(posted.notification_ids.filtered(lambda notification: notification.res_partner_id == self.user.partner_id))
 
+    def test_p3_manual_damage_scope_correction_preserves_original_report(self):
+        journey = self.route()[0]
+        vals = {'reconciliation_id': journey.id, 'line_id': journey.line_ids.id, 'discrepancy_type': 'damage',
+            'quantity': 2, 'damage_location': 'transit', 'discovery_date': fields.Date.today(),
+            'description': 'Carrier reported a damaged carton.', 'responsible_id': self.user.id}
+        cases = self.env['gt.transit.discrepancy'].with_user(self.manager).create([vals, vals])
+        self.assertTrue(all(cases.mapped('damage_overlap')))
+        report = cases[1].with_user(self.user)
+        report.action_start_investigation()
+        report.action_revise_reported_scope(0, 'Duplicate carrier report; the first report covers this carton.', report.case_revision)
+        self.assertEqual(report.original_quantity, 2)
+        self.assertEqual(report.quantity, 0)
+        self.assertFalse(any(cases.mapped('damage_overlap')))
+        self.evidence(report)
+        report.write({'reason_id': self.reason.id, 'resolution_type': 'administrative_acknowledgment',
+            'root_cause': 'Duplicate carton report.', 'proposed_quantity': 0,
+            'proposed_resolution': 'Close the duplicate report after independent review.'})
+        report.action_submit_resolution()
+        report.with_user(self.reviewer).action_approve_resolution(proposal_id=report.current_proposal_id.id, revision=report.case_revision)
+        self.assertEqual(report.status, 'resolved')
+        self.assertEqual(journey.line_ids.outstanding, 10)
+        with self.assertRaises(UserError):
+            report.action_revise_reported_scope(1, 'Attempt to edit an approved report.')
+
+    def test_p3_reclassification_uses_current_allocation_not_historical_total(self):
+        case = self.prepare()
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        old = case.current_proposal_id
+        manager_case = case.with_user(self.manager)
+        manager_case.review_explanation = 'Carrier evidence requires a corrected administrative classification.'
+        manager_case.action_reopen_case()
+        self.assertEqual(case.active_approved_quantity, 0)
+        self.assertEqual(old.validity, 'superseded')
+        case.action_start_investigation()
+        case.write({'resolution_type': 'administrative_acknowledgment', 'proposed_quantity': 10})
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        self.assertEqual(case.approved_quantity, 20)
+        self.assertEqual(case.active_approved_quantity, 10)
+        self.assertEqual(old.approved_quantity, 10)
+        self.assertEqual(case.line_id.outstanding, 10)
+
 
 from odoo import fields

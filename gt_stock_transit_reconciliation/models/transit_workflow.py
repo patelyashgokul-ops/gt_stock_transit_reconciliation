@@ -113,6 +113,9 @@ class Case(models.Model):
             active_approved_quantity=CASE WHEN source_review_required THEN 0 ELSE LEAST(COALESCE(approved_quantity,0),quantity) END,
             legacy_report=(original_facts IS NULL), scope_initialized=TRUE
             WHERE scope_initialized IS NOT TRUE''')
+        self.env.cr.execute("""UPDATE gt_transit_discrepancy SET allocation_pool=CASE
+            WHEN scope_kind='source' THEN 'stock' WHEN scope_kind='condition' THEN 'condition:' || discrepancy_type
+            ELSE 'review' END WHERE allocation_pool IS NULL""")
 
     @api.model
     def _default_scope(self, kind, quantity):
@@ -786,7 +789,7 @@ class ReviewWizard(models.TransientModel):
     explanation = fields.Text()
     proposal_id = fields.Many2one('gt.transit.proposal', readonly=True)
     case_revision = fields.Integer(readonly=True)
-    proposal_snapshot = fields.Json(related='proposal_id.snapshot', readonly=True)
+    proposal_snapshot = fields.Json(related='proposal_id.snapshot', readonly=True, compute_sudo=False)
     severity = fields.Selection([(x, x.title()) for x in ['low', 'normal', 'high', 'critical']])
 
     @api.constrains('case_id', 'proposal_id')
