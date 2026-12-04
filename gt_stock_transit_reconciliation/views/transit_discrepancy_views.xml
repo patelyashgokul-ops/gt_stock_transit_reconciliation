@@ -1,1 +1,68 @@
-<odoo><record id="view_discrepancy_list" model="ir.ui.view"><field name="name">gt.transit.discrepancy.list</field><field name="model">gt.transit.discrepancy</field><field name="arch" type="xml"><list><field name="name"/><field name="reconciliation_id"/><field name="line_id"/><field name="discrepancy_type"/><field name="reason_id"/><field name="responsible_id"/></list></field></record><record id="view_discrepancy_form" model="ir.ui.view"><field name="name">gt.transit.discrepancy.form</field><field name="model">gt.transit.discrepancy</field><field name="arch" type="xml"><form><sheet><group><field name="name"/><field name="reconciliation_id"/><field name="line_id"/><field name="discrepancy_type"/><field name="reason_id"/><field name="responsible_id"/><field name="description"/><field name="resolution_evidence"/><field name="status"/><field name="reviewer_id"/><field name="reviewed_at"/></group></sheet><chatter/></form></field></record><record id="action_discrepancy" model="ir.actions.act_window"><field name="name">Transit Discrepancy</field><field name="res_model">gt.transit.discrepancy</field><field name="view_mode">list,form</field></record><record id="view_discrepancy_search" model="ir.ui.view"><field name="name">gt.transit.discrepancy.search</field><field name="model">gt.transit.discrepancy</field><field name="arch" type="xml"><search><field name="name"/><field name="reconciliation_id"/><field name="status"/><field name="responsible_id"/><filter name="group_reconciliation_id" string="Reconciliation Id" context="{'group_by': 'reconciliation_id'}"/><filter name="group_status" string="Status" context="{'group_by': 'status'}"/><filter name="group_responsible_id" string="Responsible Id" context="{'group_by': 'responsible_id'}"/></search></field></record></odoo>
+<?xml version='1.0' encoding='utf-8'?>
+<odoo>
+  <record id="view_discrepancy_list" model="ir.ui.view">
+    <field name="name">gt.transit.discrepancy.list</field>
+    <field name="model">gt.transit.discrepancy</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="name"/>
+        <field name="reconciliation_id"/>
+        <field name="line_id"/>
+        <field name="discrepancy_type"/>
+        <field name="reason_id"/>
+        <field name="responsible_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_discrepancy_form" model="ir.ui.view">
+    <field name="name">gt.transit.discrepancy.form</field>
+    <field name="model">gt.transit.discrepancy</field>
+    <field name="arch" type="xml">
+      <form>
+        <sheet>
+          <group>
+            <field name="name"/>
+            <field name="reconciliation_id"/>
+            <field name="line_id"/>
+            <field name="discrepancy_type"/>
+            <field name="reason_id"/>
+            <field name="responsible_id"/>
+            <field name="description"/>
+            <field name="resolution_evidence"/>
+            <field name="status"/>
+            <field name="reviewer_id"/>
+            <field name="reviewed_at"/>
+            <field name="company_id"/>
+            <field name="reported_at"/>
+            <field name="quantity"/>
+            <field name="uom_id"/>
+            <field name="proposed_resolution"/>
+            <field name="review_notes"/>
+            <field name="submitted_revision"/>
+          </group>
+        </sheet>
+        <chatter/>
+      </form>
+    </field>
+  </record>
+  <record id="action_discrepancy" model="ir.actions.act_window">
+    <field name="name">Transit Discrepancy</field>
+    <field name="res_model">gt.transit.discrepancy</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="view_discrepancy_search" model="ir.ui.view">
+    <field name="name">gt.transit.discrepancy.search</field>
+    <field name="model">gt.transit.discrepancy</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="name"/>
+        <field name="reconciliation_id"/>
+        <field name="status"/>
+        <field name="responsible_id"/>
+        <filter name="group_reconciliation_id" string="Reconciliation Id" context="{'group_by': 'reconciliation_id'}"/>
+        <filter name="group_status" string="Status" context="{'group_by': 'status'}"/>
+        <filter name="group_responsible_id" string="Responsible Id" context="{'group_by': 'responsible_id'}"/>
+      </search>
+    </field>
+  </record>
+</odoo>

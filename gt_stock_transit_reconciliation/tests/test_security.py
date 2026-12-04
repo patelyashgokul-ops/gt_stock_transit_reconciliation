@@ -82,3 +82,26 @@ class TestSecurity(TransitCase):
             {'reconciliation_id':self.journey.id, 'discrepancy_type':'other'})
         with self.assertRaises(AccessError):
             call_kw(case, 'write', [[case.id], {'status':'resolved'}], {})
+
+    def test_direct_quantity_and_creation_metadata_guards(self):
+        move = self.completed_move(self.product,self.wa.lot_stock_id,self.location)
+        line = self.env['gt.transit.reconciliation.line'].sudo().create({
+            'reconciliation_id':self.journey.id,'product_id':self.product.id,'uom_id':self.product.uom_id.id})
+        link = self.env['gt.transit.move.link'].sudo().create({
+            'reconciliation_id':self.journey.id,'line_id':line.id,'move_id':move.id,
+            'move_line_id':move.move_line_ids.id,'source_uom_id':self.product.uom_id.id,
+            'normalized_quantity':1,'contribution_type':'dispatch','attribution_method':'chain',
+            'movement_at':move.date,'source_revision':'guard','allocation_key':'guard'})
+        for user in [self.user,self.manager]:
+            for record, vals in [(line,{'gross_dispatched':999}), (line,{'gross_received':999}),
+                                 (link,{'normalized_quantity':999})]:
+                with self.assertRaises(AccessError):
+                    record.with_user(user).with_context(internal=True,skip_security=True).write(vals)
+            for metadata in [{'status':'resolved'}, {'reviewer_id':user.id},
+                             {'reviewed_at':'2026-01-01 00:00:00'}, {'submitted_revision':'fake'}]:
+                with self.assertRaises(AccessError):
+                    self.env['gt.transit.discrepancy'].with_user(user).create(dict(
+                        reconciliation_id=self.journey.id,discrepancy_type='other',**metadata))
+        self.assertEqual(line.gross_dispatched,0)
+        self.assertEqual(line.gross_received,0)
+        self.assertEqual(self.journey.physical_status,'pending_dispatch')
