@@ -148,6 +148,20 @@ class TestDashboard(TransitCase):
             for name in names:
                 self.assertFalse(self.env[model]._fields[name].aggregator)
 
+    def test_p5_28_attention_priority_from_real_movements(self):
+        self.env['gt.transit.route.policy'].with_user(self.manager).create({'name': 'Attention route', 'company_id': self.a.id,
+            'source_warehouse_id': self.wa.id, 'destination_warehouse_id': self.w2.id, 'transit_location_id': self.company_transit.id,
+            'duration_hours': 48, 'responsible_id': self.user.id})
+        overdue, _, _ = self.sync_route()
+        overdue.with_user(self.manager)._refresh_aging(fields.Datetime.now() + timedelta(days=5))
+        fresh, _, _ = self.sync_route()
+        orphan_receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        orphan = self.env['gt.transit.engine'].with_user(self.manager)._sync_moves(orphan_receipt)
+        self.assertEqual(orphan.physical_status, 'unmatched')
+        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        ids = [row['id'] for row in result['attention']]
+        self.assertEqual(ids[:3], [orphan.id, overdue.id, fresh.id])
+
     def test_p5_31_missing_cost(self):
         self.product.with_company(self.a).standard_price = 0
         self.sync_route()

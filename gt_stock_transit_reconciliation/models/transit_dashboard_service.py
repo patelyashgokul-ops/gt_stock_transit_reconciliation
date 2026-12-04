@@ -179,7 +179,8 @@ class Dashboard(models.AbstractModel):
         attention = journey.browse()
         priorities = [metrics['unmatched'] + [], metrics['difference'], metrics['overdue'],
                       [('discrepancy_ids', 'any', [('status', 'in', ACTIVE_CASES), ('severity', 'in', ['high', 'critical'])])],
-                      metrics['possibly_overdue'], [('deadline_status', '=', 'approaching')], metrics['active']]
+                      metrics['possibly_overdue'], [('deadline_status', '=', 'approaching')], metrics['active'],
+                      [('discrepancy_ids', 'any', [('status', 'in', ACTIVE_CASES)])]]
         for extra in priorities:
             if len(attention) >= 30:
                 break
