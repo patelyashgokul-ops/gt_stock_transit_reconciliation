@@ -328,7 +328,7 @@ class Case(models.Model):
                                   ('id', '!=', self.id)])
             original_scope = next((max(row[8], row[9]) for row in (self.original_facts or {}).get('lines', [])
                                    if row[0] == self.line_id.id), 0)
-            if self.uom_id.compare(sum(others.mapped('approved_quantity')) + self.approved_quantity + quantity,
+            if quantity and self.uom_id.compare(sum(others.mapped('approved_quantity')) + self.approved_quantity + quantity,
                                    max(original_scope, self.original_quantity, self.quantity, self.line_id.outstanding, self.line_id.excess)) > 0:
                 raise ValidationError('Affected units have already been administratively allocated in another case.')
         elif quantity:
