@@ -68,6 +68,8 @@ class Case(models.Model):
     proposal_ids = fields.One2many('gt.transit.proposal', 'case_id')
     current_proposal_id = fields.Many2one('gt.transit.proposal', readonly=True, ondelete='restrict')
     stock_move_ids = fields.Many2many('stock.move', 'gt_transit_case_stock_rel', check_company=True)
+    disposal_move_ids = fields.Many2many('stock.move', 'gt_transit_case_disposal_rel', check_company=True,
+        help='References only: standard Inventory performs every disposal operation.')
     matching_link_id = fields.Many2one('gt.transit.move.link', check_company=True, ondelete='restrict')
     review_explanation = fields.Text(help='Required for rejection, reopening, or severity override.')
     damage_location = fields.Selection([(x, x.replace('_', ' ').title()) for x in ['destination', 'transit', 'uncertain', 'disposed']])
@@ -174,7 +176,7 @@ class Case(models.Model):
     def write(self, vals):
         allowed = {'description', 'proposed_resolution', 'resolution_evidence', 'reason_id', 'root_cause',
             'investigation_notes', 'investigation_due', 'resolution_type', 'proposed_quantity', 'stock_move_ids',
-            'matching_link_id', 'review_explanation'}
+            'matching_link_id', 'review_explanation', 'disposal_move_ids'}
         if set(vals) - allowed:
             raise AccessError('Use the dedicated workflow actions for assignment, identity and review changes.')
         if set(vals) == {'review_explanation'}:
@@ -323,6 +325,13 @@ class Case(models.Model):
                 raise ValidationError('Matching correction requires an active authorized matching review.')
         if self.resolution_type == 'confirmed_damage' and self.discrepancy_type != 'damage':
             raise ValidationError('Confirmed damage requires a damage report.')
+        disposals = self.disposal_move_ids
+        disposals.check_access('read')
+        if self.damage_location == 'disposed':
+            if not disposals or any(m.company_id != self.company_id or m.state != 'done' or not m.is_scrap or
+                m.product_id != self.product_id or m.picking_id not in self.reconciliation_id.receipt_picking_ids or
+                (self.lot_id and m.move_line_ids.lot_id != self.lot_id) for m in disposals):
+                raise ValidationError('Disposed damage requires completed standard scrap references on this journey receipt and tracking identity.')
         if self.damage_overlap and self.resolution_type == 'confirmed_damage':
             raise ValidationError('Potential overlapping damage reports require source-unit attribution; confirmation is blocked.')
         return {'case_revision': self.case_revision, 'type': self.discrepancy_type, 'quantity': self.quantity,
@@ -334,6 +343,7 @@ class Case(models.Model):
             'investigation_description': self.description, 'investigation_notes': self.investigation_notes,
             'evidence': [[e.id, e.revision, e.checksum] for e in evidence.sorted('id')],
             'moves': moves.sorted('id').ids, 'matching_link': self.matching_link_id.id,
+            'disposals': [[m.id, str(m.date), m.quantity_product_uom, m.state] for m in disposals.sorted('id')],
             'source_revision': self.reconciliation_id.source_revision,
             'facts': self._material_facts(self.reconciliation_id, self.line_id),
             'investigator': self.responsible_id.id}
