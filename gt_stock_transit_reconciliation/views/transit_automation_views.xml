@@ -1,0 +1,391 @@
+<?xml version='1.0' encoding='utf-8'?>
+<odoo>
+  <record id="view_p4_automation_config_list" model="ir.ui.view">
+    <field name="name">gt.transit.automation.config.list</field>
+    <field name="model">gt.transit.automation.config</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="name"/>
+        <field name="company_id"/>
+        <field name="enabled"/>
+        <field name="aging_enabled"/>
+        <field name="overdue_enabled"/>
+        <field name="activities_enabled"/>
+        <field name="reminders_enabled"/>
+        <field name="alert_enabled"/>
+        <field name="investigator_id"/>
+        <field name="reviewer_id"/>
+        <field name="batch_size"/>
+        <field name="max_attempts"/>
+        <field name="retry_minutes"/>
+        <field name="retention_days"/>
+        <field name="reminder_days"/>
+        <field name="cost_refresh_hours"/>
+        <field name="initialized_at"/>
+        <field name="discovery_at"/>
+        <field name="last_success_at"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_p4_automation_config_form" model="ir.ui.view">
+    <field name="name">gt.transit.automation.config.form</field>
+    <field name="model">gt.transit.automation.config</field>
+    <field name="arch" type="xml">
+      <form>
+        <header>
+          <button name="action_discover" type="object" string="Discover Eligible Changes"/>
+          <button name="action_process" type="object" string="Process Waiting Work"/>
+        </header>
+        <sheet>
+          <group>
+            <field name="name"/>
+            <field name="company_id"/>
+            <field name="enabled"/>
+            <field name="aging_enabled"/>
+            <field name="overdue_enabled"/>
+            <field name="activities_enabled"/>
+            <field name="reminders_enabled"/>
+            <field name="alert_enabled"/>
+            <field name="investigator_id"/>
+            <field name="reviewer_id"/>
+            <field name="batch_size"/>
+            <field name="max_attempts"/>
+            <field name="retry_minutes"/>
+            <field name="retention_days"/>
+            <field name="reminder_days"/>
+            <field name="cost_refresh_hours"/>
+            <field name="initialized_at"/>
+            <field name="discovery_at"/>
+            <field name="last_success_at"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_p4_automation_config" model="ir.actions.act_window">
+    <field name="name">Automation Configuration</field>
+    <field name="res_model">gt.transit.automation.config</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_p4_automation_config" name="Automation Configuration" parent="menu_transit" action="action_p4_automation_config" groups="group_manager"/>
+  <record id="view_p4_sync_job_list" model="ir.ui.view">
+    <field name="name">gt.transit.sync.job.list</field>
+    <field name="model">gt.transit.sync.job</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="company_id"/>
+        <field name="move_id"/>
+        <field name="picking_id"/>
+        <field name="reconciliation_id"/>
+        <field name="trigger"/>
+        <field name="state"/>
+        <field name="outcome"/>
+        <field name="attempts"/>
+        <field name="max_attempts"/>
+        <field name="next_at"/>
+        <field name="requested_at"/>
+        <field name="processing_at"/>
+        <field name="completed_at"/>
+        <field name="requested_by"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_p4_sync_job_form" model="ir.ui.view">
+    <field name="name">gt.transit.sync.job.form</field>
+    <field name="model">gt.transit.sync.job</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <header>
+          <button name="action_retry" type="object" string="Retry Failed Work"/>
+          <button name="action_cancel" type="object" string="Cancel Waiting Work"/>
+        </header>
+        <sheet>
+          <group>
+            <field name="company_id"/>
+            <field name="move_id"/>
+            <field name="picking_id"/>
+            <field name="reconciliation_id"/>
+            <field name="trigger"/>
+            <field name="state"/>
+            <field name="outcome"/>
+            <field name="attempts"/>
+            <field name="max_attempts"/>
+            <field name="next_at"/>
+            <field name="requested_at"/>
+            <field name="processing_at"/>
+            <field name="completed_at"/>
+            <field name="error_summary"/>
+            <field name="requested_by"/>
+            <field name="generation"/>
+            <field name="completed_generation"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_p4_sync_job" model="ir.actions.act_window">
+    <field name="name">Synchronization Work</field>
+    <field name="res_model">gt.transit.sync.job</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_p4_sync_job" name="Synchronization Work" parent="menu_transit" action="action_p4_sync_job" groups="group_manager"/>
+  <record id="view_p4_sync_run_list" model="ir.ui.view">
+    <field name="name">gt.transit.sync.run.list</field>
+    <field name="model">gt.transit.sync.run</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="company_id"/>
+        <field name="requested_by"/>
+        <field name="state"/>
+        <field name="started_at"/>
+        <field name="completed_at"/>
+        <field name="scan_complete"/>
+        <field name="candidate_count"/>
+        <field name="processed_count"/>
+        <field name="created_count"/>
+        <field name="updated_count"/>
+        <field name="unchanged_count"/>
+        <field name="unmatched_count"/>
+        <field name="failed_count"/>
+        <field name="remaining_count"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_p4_sync_run_form" model="ir.ui.view">
+    <field name="name">gt.transit.sync.run.form</field>
+    <field name="model">gt.transit.sync.run</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <header>
+          <button name="action_continue" type="object" string="Continue Scan / Update Progress"/>
+        </header>
+        <sheet>
+          <group>
+            <field name="company_id"/>
+            <field name="requested_by"/>
+            <field name="state"/>
+            <field name="started_at"/>
+            <field name="completed_at"/>
+            <field name="scan_complete"/>
+            <field name="candidate_count"/>
+            <field name="processed_count"/>
+            <field name="created_count"/>
+            <field name="updated_count"/>
+            <field name="unchanged_count"/>
+            <field name="unmatched_count"/>
+            <field name="failed_count"/>
+            <field name="remaining_count"/>
+            <field name="warning"/>
+            <field name="filters"/>
+            <field name="item_ids"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_p4_sync_run" model="ir.actions.act_window">
+    <field name="name">Historical Synchronization Runs</field>
+    <field name="res_model">gt.transit.sync.run</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_p4_sync_run" name="Historical Runs" parent="menu_transit" action="action_p4_sync_run" groups="group_manager"/>
+  <record id="view_p4_exposure_list" model="ir.ui.view">
+    <field name="name">gt.transit.exposure.list</field>
+    <field name="model">gt.transit.exposure</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="reconciliation_id"/>
+        <field name="company_id"/>
+        <field name="product_id"/>
+        <field name="lot_id"/>
+        <field name="source_warehouse_id"/>
+        <field name="destination_warehouse_id"/>
+        <field name="quantity"/>
+        <field name="uom_id"/>
+        <field name="unit_cost"/>
+        <field name="currency_id"/>
+        <field name="value"/>
+        <field name="cost_status"/>
+        <field name="cost_basis"/>
+        <field name="captured_at"/>
+        <field name="checked_at"/>
+        <field name="deadline_status"/>
+        <field name="aging_bucket"/>
+        <field name="current"/>
+        <field name="source_revision"/>
+        <field name="actor_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_p4_exposure_form" model="ir.ui.view">
+    <field name="name">gt.transit.exposure.form</field>
+    <field name="model">gt.transit.exposure</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <field name="reconciliation_id"/>
+            <field name="company_id"/>
+            <field name="product_id"/>
+            <field name="lot_id"/>
+            <field name="source_warehouse_id"/>
+            <field name="destination_warehouse_id"/>
+            <field name="quantity"/>
+            <field name="uom_id"/>
+            <field name="unit_cost"/>
+            <field name="currency_id"/>
+            <field name="value"/>
+            <field name="cost_status"/>
+            <field name="cost_basis"/>
+            <field name="captured_at"/>
+            <field name="checked_at"/>
+            <field name="deadline_status"/>
+            <field name="aging_bucket"/>
+            <field name="warning"/>
+            <field name="current"/>
+            <field name="source_revision"/>
+            <field name="previous_id"/>
+            <field name="actor_id"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_p4_exposure" model="ir.actions.act_window">
+    <field name="name">Financial Exposure</field>
+    <field name="res_model">gt.transit.exposure</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('current','=',True)]</field>
+  </record>
+  <menuitem id="menu_p4_exposure" name="Financial Exposure" parent="menu_transit" action="action_p4_exposure" groups="group_manager"/>
+  <record id="view_p4_sync_execution_list" model="ir.ui.view">
+    <field name="name">gt.transit.sync.execution.list</field>
+    <field name="model">gt.transit.sync.execution</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="company_id"/>
+        <field name="job_id"/>
+        <field name="actor_id"/>
+        <field name="requested_by"/>
+        <field name="trigger"/>
+        <field name="started_at"/>
+        <field name="completed_at"/>
+        <field name="outcome"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_p4_sync_execution_form" model="ir.ui.view">
+    <field name="name">gt.transit.sync.execution.form</field>
+    <field name="model">gt.transit.sync.execution</field>
+    <field name="arch" type="xml">
+      <form create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <field name="company_id"/>
+            <field name="job_id"/>
+            <field name="actor_id"/>
+            <field name="requested_by"/>
+            <field name="trigger"/>
+            <field name="started_at"/>
+            <field name="completed_at"/>
+            <field name="outcome"/>
+            <field name="error_summary"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_p4_sync_execution" model="ir.actions.act_window">
+    <field name="name">Synchronization History</field>
+    <field name="res_model">gt.transit.sync.execution</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_p4_sync_execution" name="Synchronization History" parent="menu_transit" action="action_p4_sync_execution" groups="group_manager"/>
+  <record id="action_p4_failed" model="ir.actions.act_window">
+    <field name="name">Failed Synchronizations</field>
+    <field name="res_model">gt.transit.sync.job</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('state','=','failed')]</field>
+  </record>
+  <menuitem id="menu_p4_failed" name="Failed Synchronizations" parent="menu_transit" action="action_p4_failed" groups="group_manager"/>
+  <record id="view_p4_sync_wizard_form" model="ir.ui.view">
+    <field name="name">gt.transit.sync.wizard.form</field>
+    <field name="model">gt.transit.sync.wizard</field>
+    <field name="arch" type="xml">
+      <form>
+        <sheet>
+          <group>
+            <field name="company_id"/>
+            <field name="source_warehouse_id"/>
+            <field name="destination_warehouse_id"/>
+            <field name="transit_location_id"/>
+            <field name="date_from"/>
+            <field name="date_to"/>
+            <field name="statuses"/>
+            <field name="include_unmatched"/>
+            <field name="refresh_existing"/>
+            <field name="batch_size"/>
+            <field name="preview_at"/>
+            <field name="preview"/>
+          </group>
+        </sheet>
+        <footer>
+          <button name="action_preview" type="object" string="Preview"/>
+          <button name="action_execute" type="object" string="Register Historical Work" confirm="Register bounded current reconciliation work for this dispatch completion range?"/>
+          <button special="cancel" string="Cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+  <record id="action_p4_historical" model="ir.actions.act_window">
+    <field name="name">Historical Synchronization</field>
+    <field name="res_model">gt.transit.sync.wizard</field>
+    <field name="view_mode">form</field>
+    <field name="target">new</field>
+  </record>
+  <menuitem id="menu_p4_historical" name="Historical Synchronization" parent="menu_transit" action="action_p4_historical" groups="group_manager"/>
+  <record id="view_p4_journey" model="ir.ui.view">
+    <field name="name">gt.transit.reconciliation.automation</field>
+    <field name="model">gt.transit.reconciliation</field>
+    <field name="inherit_id" ref="view_reconciliation_phase3"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button name="action_request_sync" type="object" string="Request Synchronization" groups="gt_stock_transit_reconciliation.group_manager"/>
+        <button name="action_refresh_exposure" type="object" string="Refresh Financial Exposure" groups="gt_stock_transit_reconciliation.group_manager"/>
+        <button name="action_sync_history" type="object" string="Synchronization History" groups="gt_stock_transit_reconciliation.group_manager"/>
+        <button name="action_exposure" type="object" string="Financial Exposure" groups="gt_stock_transit_reconciliation.group_manager"/>
+      </xpath>
+      <xpath expr="//sheet" position="inside">
+        <group string="Scheduled synchronization snapshots">
+          <field name="last_successful_refresh"/>
+          <field name="last_sync_attempt"/>
+          <field name="synchronization_status"/>
+          <field name="sync_pending"/>
+          <field name="exposure_ids" groups="gt_stock_transit_reconciliation.group_manager"/>
+        </group>
+      </xpath>
+    </field>
+  </record>
+  <record id="view_p4_exposure_search" model="ir.ui.view">
+    <field name="name">gt.transit.exposure.search</field>
+    <field name="model">gt.transit.exposure</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="product_id"/>
+        <field name="company_id"/>
+        <field name="source_warehouse_id"/>
+        <field name="destination_warehouse_id"/>
+        <field name="cost_status"/>
+        <field name="deadline_status"/>
+        <filter name="group_company_id" string="Company" context="{'group_by':'company_id'}"/>
+        <filter name="group_product_id" string="Product" context="{'group_by':'product_id'}"/>
+        <filter name="group_category_id" string="Category" context="{'group_by':'category_id'}"/>
+        <filter name="group_source_warehouse_id" string="Source Warehouse" context="{'group_by':'source_warehouse_id'}"/>
+        <filter name="group_destination_warehouse_id" string="Destination Warehouse" context="{'group_by':'destination_warehouse_id'}"/>
+        <filter name="group_deadline_status" string="Deadline Status" context="{'group_by':'deadline_status'}"/>
+        <filter name="group_aging_bucket" string="Aging Bucket" context="{'group_by':'aging_bucket'}"/>
+        <filter name="group_physical_status" string="Physical Status" context="{'group_by':'physical_status'}"/>
+      </search>
+    </field>
+  </record>
+</odoo>

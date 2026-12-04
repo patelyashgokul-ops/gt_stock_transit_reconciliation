@@ -1,0 +1,51 @@
+<?xml version='1.0' encoding='utf-8'?>
+<odoo>
+  <record id="rule_p4_automation_config" model="ir.access">
+    <field name="name">Transit company restriction automation.config</field>
+    <field name="model_id" ref="model_gt_transit_automation_config"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_sync_job" model="ir.access">
+    <field name="name">Transit company restriction sync.job</field>
+    <field name="model_id" ref="model_gt_transit_sync_job"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_sync_execution" model="ir.access">
+    <field name="name">Transit company restriction sync.execution</field>
+    <field name="model_id" ref="model_gt_transit_sync_execution"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_sync_run" model="ir.access">
+    <field name="name">Transit company restriction sync.run</field>
+    <field name="model_id" ref="model_gt_transit_sync_run"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_sync_run_item" model="ir.access">
+    <field name="name">Transit company restriction sync.run.item</field>
+    <field name="model_id" ref="model_gt_transit_sync_run_item"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_sync_wizard" model="ir.access">
+    <field name="name">Transit company restriction sync.wizard</field>
+    <field name="model_id" ref="model_gt_transit_sync_wizard"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_exposure" model="ir.access">
+    <field name="name">Transit company restriction exposure</field>
+    <field name="model_id" ref="model_gt_transit_exposure"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+  <record id="rule_p4_notice" model="ir.access">
+    <field name="name">Transit company restriction notice</field>
+    <field name="model_id" ref="model_gt_transit_notice"/>
+    <field name="operation">crud</field>
+    <field name="domain">[('company_id', 'in', company_ids)]</field>
+  </record>
+</odoo>

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+  <record id="user_transit_automation" model="res.users">
+    <field name="name">Transit Automation Service</field>
+    <field name="login">gt_transit_automation_service</field>
+    <field name="group_ids" eval="[(6, 0, [ref('group_manager')])]"/>
+    <field name="company_id" ref="base.main_company"/>
+    <field name="company_ids" eval="[(6, 0, [ref('base.main_company')])]"/>
+  </record>
+  <record id="cron_transit_incremental" model="ir.cron">
+    <field name="name">Transit: Incremental Synchronization and Recovery</field>
+    <field name="model_id" ref="model_gt_transit_automation"/>
+    <field name="state">code</field><field name="code">model._cron_sync()</field>
+    <field name="user_id" ref="user_transit_automation"/>
+    <field name="interval_number">15</field><field name="interval_type">minutes</field>
+  </record>
+  <record id="cron_transit_aging" model="ir.cron">
+    <field name="name">Transit: Aging and Cost Refresh</field>
+    <field name="model_id" ref="model_gt_transit_automation"/>
+    <field name="state">code</field><field name="code">model._cron_aging()</field>
+    <field name="user_id" ref="user_transit_automation"/>
+    <field name="interval_number">1</field><field name="interval_type">hours</field>
+  </record>
+  <record id="cron_transit_reminders" model="ir.cron">
+    <field name="name">Transit: Investigation Reminders</field>
+    <field name="model_id" ref="model_gt_transit_automation"/>
+    <field name="state">code</field><field name="code">model._cron_reminders()</field>
+    <field name="user_id" ref="user_transit_automation"/>
+    <field name="interval_number">1</field><field name="interval_type">days</field>
+  </record>
+</odoo>
