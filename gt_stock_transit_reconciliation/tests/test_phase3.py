@@ -634,10 +634,11 @@ class TestPhase3(TransitCase):
         evidence = self.evidence(case)
         message = case.with_user(self.user).message_post(body='Private investigation before role revocation.')
         activities = case.activity_ids
+        protected = [(evidence.attachment_id, ['name']), (activities, ['summary']), (message, ['body'])]
         role = self.env.ref('gt_stock_transit_reconciliation.group_user')
         self.user.write({'group_ids': [(3, role.id)]})
         self.assertFalse(self.user.has_group('gt_stock_transit_reconciliation.group_user'))
-        for records, names in [(evidence.attachment_id, ['name']), (activities, ['summary']), (message, ['body'])]:
+        for records, names in protected:
             with self.assertRaises(AccessError):
                 records.with_user(self.user).read(names)
             self.assertEqual(self.env[records._name].with_user(self.user).search_count([('id', 'in', records.ids)]), 0)
