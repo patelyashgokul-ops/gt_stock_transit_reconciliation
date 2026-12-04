@@ -62,3 +62,12 @@ class TestFoundation(TransitCase):
     def test_install_no_business_movements(self):
         self.assertFalse(self.env['stock.move'].search_count([]))
         self.assertFalse(self.env['gt.transit.reconciliation'].sudo().search_count([('id','!=',self.journey.id)]))
+
+    def test_tracked_dispatch_receipt_fixtures(self):
+        for product in [self.product, self.lot_product, self.serial_product]:
+            lot = self.env['stock.lot'].create({'name':'TRACK-'+str(product.id), 'product_id':product.id,'company_id':self.a.id}) if product.tracking != 'none' else None
+            dispatch, receipt = self.dispatch_and_receipt(product, quantity=1, lot=lot)
+            self.assertEqual(dispatch.state, 'done')
+            self.assertEqual(receipt.state, 'done')
+            self.assertEqual(receipt.move_orig_ids, dispatch)
+            self.assertEqual(receipt.move_line_ids.lot_id, lot or self.env['stock.lot'])

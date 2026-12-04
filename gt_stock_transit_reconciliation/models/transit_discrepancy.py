@@ -33,6 +33,9 @@ class Case(models.Model):
                 raise AccessError('Case review metadata is system managed.')
             journey = self.env['gt.transit.reconciliation'].browse(vals.get('reconciliation_id'))
             journey.check_access('read')
+            # Context defaults are caller-controlled too; force initial review metadata.
+            vals.update(status='open', reviewer_id=False, reviewed_at=False,
+                        review_notes=False, submitted_revision=False, reported_at=fields.Datetime.now())
             vals['name'] = str(journey.company_id.id) + '/' + self.env['ir.sequence'].with_company(journey.company_id).next_by_code('gt.transit.discrepancy')
         return super().create(vals_list)
 

@@ -54,3 +54,31 @@ class TestSecurity(TransitCase):
             self.assertFalse(user.has_group('stock.group_stock_manager'))
         fields=self.env['gt.transit.reconciliation'].with_user(self.user).fields_get()
         self.assertFalse(set(fields) & {'standard_price','estimated_exposure','cost_basis'})
+
+    def test_context_default_review_metadata(self):
+        case = self.env['gt.transit.discrepancy'].with_user(self.user).with_context(
+            default_status='resolved', default_reviewer_id=self.user.id,
+            default_review_notes='forged', default_reviewed_at='2026-01-01 00:00:00',
+        ).create({'reconciliation_id': self.journey.id, 'discrepancy_type': 'other'})
+        self.assertEqual(case.status, 'open')
+        self.assertFalse(case.reviewer_id)
+        self.assertFalse(case.reviewed_at)
+        self.assertFalse(case.review_notes)
+
+    def test_import_and_rpc_guards(self):
+        from odoo.service.model import call_kw
+        from odoo.exceptions import UserError
+        for user in [self.user, self.manager]:
+            model = self.env['gt.transit.reconciliation'].with_user(user)
+            with self.assertRaises(AccessError):
+                call_kw(model, 'write', [[self.journey.id], {'physical_status':'matched'}],
+                        {'context': {'bypass_security':True, 'allowed_company_ids':[self.a.id]}})
+            with self.assertRaises((AccessError, UserError)):
+                call_kw(self.env['gt.transit.audit'].with_user(user), '_record_event', [], {})
+            result = model.load(['id', 'physical_status'], [[self.journey.id, 'matched']])
+            self.assertTrue(result['messages'])
+            self.assertEqual(self.journey.physical_status, 'pending_dispatch')
+        case = self.env['gt.transit.discrepancy'].with_user(self.user).create(
+            {'reconciliation_id':self.journey.id, 'discrepancy_type':'other'})
+        with self.assertRaises(AccessError):
+            call_kw(case, 'write', [[case.id], {'status':'resolved'}], {})
