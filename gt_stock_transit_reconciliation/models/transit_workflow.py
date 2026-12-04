@@ -430,7 +430,8 @@ class Case(models.Model):
                 'reviewed_at': fields.Datetime.now(), 'review_notes': notes, 'approved_quantity': quantity})
             self._set({'reviewer_id': self.env.uid, 'reviewed_at': fields.Datetime.now(), 'review_notes': notes or '',
                 'approved_quantity': self.approved_quantity + quantity,
-                'source_review_required': False if approve else self.source_review_required})
+                'source_review_required': False if approve else self.source_review_required,
+                'late_receipt_review': False if approve else self.late_receipt_review})
             partial = approve and self.quantity and self.uom_id.compare(self.remaining_quantity, 0) > 0
             self._transition(('pending_approval',), 'resolved' if approve else 'rejected', 'resolution_approved' if approve else 'resolution_rejected', notes)
             if partial:
