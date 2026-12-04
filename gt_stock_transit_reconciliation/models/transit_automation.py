@@ -117,7 +117,7 @@ class Job(models.Model):
         ('recoverable', 'Recoverable technical failure'), ('permanent', 'Permanent or configuration failure')])
     _source_unique = models.Constraint('UNIQUE(company_id, source_id)', 'One durable synchronization identity per source move.')
 
-    def _request(self, moves, trigger='manual'):
+    def _request(self, moves, trigger='manual', requester=None):
         jobs = self.browse()
         for company in moves.company_id.sorted('id'):
             engine = self.env['gt.transit.engine']
@@ -131,13 +131,15 @@ class Job(models.Model):
                 now = fields.Datetime.now()
                 if job:
                     vals = {'generation': job.generation + 1, 'requested_at': now}
+                    if job.state in ('completed', 'cancelled') or trigger in ('manual', 'historical'):
+                        vals.update(trigger=trigger, requested_by=(requester or self.env.user).id)
                     if job.state in ('completed', 'cancelled'):
                         vals.update(state='pending', attempts=0, next_at=now, error_summary=False)
                     # A failed work item requires explicit recovery; repeated polling cannot reset retries.
                     job.sudo().write(vals)
                 else:
                     job = self.sudo().with_context({}).create({'company_id': company.id, 'move_id': move.id,
-                        'source_id': move.id, 'trigger': trigger, 'requested_by': self.env.uid,
+                        'source_id': move.id, 'trigger': trigger, 'requested_by': (requester or self.env.user).id,
                         'requested_at': now, 'next_at': now, 'max_attempts': cfg.max_attempts if cfg else 3}).with_env(self.env)
                 jobs |= job
         return jobs
@@ -150,7 +152,8 @@ class Job(models.Model):
             job.invalidate_recordset()
             if job.state != 'failed' or not job.move_id:
                 raise UserError('Only failed work with an available source can be retried.')
-            job.sudo().write({'state': 'pending', 'attempts': 0, 'next_at': fields.Datetime.now(), 'error_summary': False})
+            job.sudo().write({'state': 'pending', 'attempts': 0, 'next_at': fields.Datetime.now(), 'error_summary': False,
+                'requested_by': self.env.uid, 'trigger': 'manual'})
         return True
 
     def action_cancel(self):

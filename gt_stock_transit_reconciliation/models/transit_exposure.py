@@ -1,6 +1,6 @@
 """Restricted operational estimates; never accounting or physical loss facts."""
 import math
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from .reconciliation_engine import digest
 
@@ -43,6 +43,12 @@ class Exposure(models.Model):
     current = fields.Boolean(default=True, index=True)
     previous_id = fields.Many2one('gt.transit.exposure', ondelete='restrict')
     actor_id = fields.Many2one('res.users', required=True)
+    definitely_overdue_value = fields.Float(compute='_compute_overdue_value', store=True, digits=(24, 8))
+
+    @api.depends('raw_value', 'deadline_status', 'reconciliation_id.aging_confidence')
+    def _compute_overdue_value(self):
+        for row in self:
+            row.definitely_overdue_value = row.raw_value if row.deadline_status == 'overdue' and row.reconciliation_id.aging_confidence == 'exact' else 0
 
     def init(self):
         self.env.cr.execute('''CREATE UNIQUE INDEX IF NOT EXISTS gt_transit_exposure_current_unique
@@ -133,6 +139,28 @@ class Exposure(models.Model):
         self.env['gt.transit.engine']._authorize(self.company_id, self)
         return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.zero.cost.wizard', 'view_mode': 'form',
             'target': 'new', 'context': {'default_company_id': self.company_id.id, 'default_product_id': self.product_id.id}}
+
+    def get_breakdown(self, company_ids, group_by=None):
+        """Restricted, SQL-grouped Phase 5 interface; currencies always remain separate."""
+        self.check_access('read')
+        companies = self.env['res.company'].browse(company_ids).exists()
+        for company in companies:
+            self.env['gt.transit.engine']._authorize(company)
+        allowed = {'source_warehouse_id', 'destination_warehouse_id', 'product_id', 'category_id',
+                   'deadline_status', 'aging_bucket', 'physical_status'}
+        if not isinstance(group_by or [], list) or set(group_by or []) - allowed:
+            raise ValidationError('Select supported exposure grouping fields.')
+        groups = ['company_id', 'currency_id', 'cost_status'] + list(dict.fromkeys(group_by or []))
+        rows = self._read_group([('company_id', 'in', companies.ids), ('current', '=', True)], groups,
+            ['raw_value:sum', 'definitely_overdue_value:sum', '__count', 'checked_at:min'])
+        result = []
+        for row in rows:
+            values = {name: value.id if isinstance(value, models.BaseModel) else value for name, value in zip(groups, row)}
+            currency = row[1]
+            values.update(known_value=currency.round(row[-4]), known_overdue_value=currency.round(row[-3]),
+                line_count=row[-2], oldest_checked_at=row[-1])
+            result.append(values)
+        return result
 
 
 class Attestation(models.Model):

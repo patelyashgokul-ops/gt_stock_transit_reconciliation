@@ -5,6 +5,7 @@ from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from .common import TransitCase
 from .test_backorders import TestBackorders
+from .test_phase3 import TestPhase3
 from odoo.tests.common import new_test_user
 
 
@@ -436,6 +437,9 @@ class TestPhase4(TransitCase):
             'uom_id': self.pack_uom.id, 'quantity': 2, 'location_id': self.wa.lot_stock_id.id, 'location_dest_id': self.company_transit.id})
         move.picked = True
         move._action_done()
+        self.env['stock.move'].create({'company_id': self.a.id, 'product_id': self.product.id, 'uom_id': self.product.uom_id.id,
+            'product_uom_qty': 12, 'location_id': self.company_transit.id, 'location_dest_id': self.w2.lot_stock_id.id,
+            'move_orig_ids': [(6, 0, move.ids)]})
         j = self.sync(move)
         self.assertEqual(j.line_ids.outstanding, 12)
         self.assertEqual(j.exposure_ids.filtered('current').value, 300)
@@ -445,6 +449,9 @@ class TestPhase4(TransitCase):
             product.with_company(self.a).standard_price = 10
             lot = self.env['stock.lot'].create({'name': 'P4 tracked ' + str(product.id), 'product_id': product.id, 'company_id': self.a.id})
             d = self.completed_move(product, self.wa.lot_stock_id, self.company_transit, 1, lot)
+            self.env['stock.move'].create({'company_id': self.a.id, 'product_id': product.id, 'uom_id': product.uom_id.id,
+                'product_uom_qty': 1, 'location_id': self.company_transit.id, 'location_dest_id': self.w2.lot_stock_id.id,
+                'move_orig_ids': [(6, 0, d.ids)]})
             j = self.sync(d)
             self.assertEqual(j.exposure_ids.filtered('current').value, 10)
             self.assertEqual(j.exposure_ids.filtered('current').lot_id, lot)
@@ -488,6 +495,7 @@ class TestPhase4(TransitCase):
         self.assertEqual(len(j.activity_ids), count)
 
     def test_p4_57_68_76_77_company_costs(self):
+        self.b.currency_id = self.env.ref('base.EUR') if self.a.currency_id != self.env.ref('base.EUR') else self.env.ref('base.USD')
         manager = new_test_user(self.env, login='p4_multi_manager', groups='gt_stock_transit_reconciliation.group_manager',
             company_id=self.a.id, company_ids=[(6, 0, (self.a | self.b).ids)])
         wa = self.env['stock.warehouse'].create({'name': 'P4 B source', 'code': 'P4BS', 'company_id': self.b.id})
@@ -509,6 +517,8 @@ class TestPhase4(TransitCase):
         self.assertEqual(len(exposure.get_totals((self.a | self.b).ids)), 2)
         self.assertNotIn(job.reconciliation_id, self.env['gt.transit.reconciliation'].with_user(self.manager).search([]))
         self.assertNotIn(job.reconciliation_id.exposure_ids, self.financial.search([]))
+        breakdown = exposure.get_breakdown((self.a | self.b).ids, ['product_id', 'source_warehouse_id', 'destination_warehouse_id'])
+        self.assertEqual(len({row['currency_id'] for row in breakdown}), 2)
 
     def test_p4_operational_aggregation_has_no_money(self):
         j = self.sync(self.route()[0])
@@ -516,3 +526,50 @@ class TestPhase4(TransitCase):
         self.assertEqual(result['physical_status']['in_transit'], 1)
         self.assertNotIn('value', str(result))
         self.assertNotIn('cost', str(result))
+
+
+class TestPhase4Approval(TransitCase):
+    route = TestPhase3.route
+    sync = TestPhase3.sync
+    case = TestPhase3.case
+    evidence = TestPhase3.evidence
+    prepare = TestPhase3.prepare
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.reviewer = new_test_user(cls.env, login='p4_independent_reviewer', groups='gt_stock_transit_reconciliation.group_manager',
+            company_id=cls.a.id, company_ids=[(6, 0, cls.a.ids)])
+        cls.policy = cls.env['gt.transit.route.policy'].with_user(cls.manager).create({'name': 'P4 review route',
+            'company_id': cls.a.id, 'source_warehouse_id': cls.wa.id, 'destination_warehouse_id': cls.w2.id,
+            'transit_location_id': cls.company_transit.id, 'duration_hours': 48, 'warning_hours': 12, 'responsible_id': cls.user.id})
+        cls.reason = cls.env['gt.transit.reason'].with_user(cls.manager).create({'name': 'P4 evidence reason', 'code': 'P4_EVIDENCE', 'evidence_required': True})
+        cls.product.with_company(cls.a).standard_price = 25
+
+    def test_p4_23_46_64_approved_loss_and_late_receipt(self):
+        j, d, r = self.route(quantity=100, received=80)
+        case = self.prepare(self.case(journey=j, quantity=20), quantity=20)
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        approval = case.current_proposal_id
+        self.assertEqual(j.line_ids.outstanding, 20)
+        self.assertEqual(j.exposure_ids.filtered('current').value, 500)
+        wizard = self.env['gt.transit.sync.wizard'].with_user(self.manager).create({'company_id': self.a.id,
+            'date_from': d.date - timedelta(days=1), 'date_to': d.date + timedelta(days=1)})
+        wizard.action_execute()
+        cfg = self.env['gt.transit.automation.config'].with_user(self.manager).create({'company_id': self.a.id, 'enabled': True})
+        self.env['gt.transit.automation'].with_user(self.manager)._process(cfg)
+        self.assertEqual(approval.validity, 'current')
+        self.assertEqual(j.exposure_ids.filtered('current').value, 500)
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 20)
+        receipt.move_orig_ids = d
+        j.action_refresh()
+        self.assertEqual(j.exposure_ids.filtered('current').value, 0)
+        self.assertEqual(case.status, 'reopened')
+        self.assertTrue(approval.exists())
+
+    def test_p4_65_damage_not_added_to_exposure(self):
+        j, d, r = self.route(quantity=100, received=100)
+        self.case(journey=j, kind='damage', quantity=5)
+        j.action_refresh()
+        self.assertEqual(j.exposure_ids.filtered('current').value, 0)

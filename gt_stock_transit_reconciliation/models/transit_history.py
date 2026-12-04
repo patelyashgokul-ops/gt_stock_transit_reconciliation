@@ -148,7 +148,7 @@ class HistoricalRun(models.Model):
             for move in moves:
                 if not self._eligible(move, self.filters):
                     continue
-                job = self.env['gt.transit.sync.job']._request(move, 'historical')
+                job = self.env['gt.transit.sync.job']._request(move, 'historical', requester=self.requested_by)
                 self.env['gt.transit.sync.run.item'].sudo().with_context({}).create({
                     'run_id': self.id, 'company_id': self.company_id.id, 'job_id': job.id,
                     'generation': job.generation})
@@ -169,7 +169,11 @@ class HistoricalRun(models.Model):
         cfg._authorize()
         runs = self.search([('company_id', '=', cfg.company_id.id), ('state', '=', 'processing')], order='id', limit=1)
         for run in runs:
-            run._advance()
+            try:
+                with self.env.cr.savepoint():
+                    run._advance()
+            except (AccessError, ValidationError) as exc:
+                run.sudo().write({'state': 'failed', 'warning': type(exc).__name__ + ': historical scan requires manager correction.'})
 
     def action_continue(self):
         for run in self:
