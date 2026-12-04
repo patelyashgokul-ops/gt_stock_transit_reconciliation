@@ -76,6 +76,7 @@ class TestDashboard(TransitCase):
         self.assertEqual(result['kpis']['matched'], 1)
         self.assertEqual(result['kpis']['active'], 0)
         self.assertEqual(result['financial'][0]['known_value'], 0)
+        self.assertEqual(result['routes'][0]['excluded'], 1)
 
     def test_p5_20_21_22_aging_partition(self):
         journey, d, r = self.sync_route()

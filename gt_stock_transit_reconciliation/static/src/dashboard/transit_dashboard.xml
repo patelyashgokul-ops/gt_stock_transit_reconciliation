@@ -10,21 +10,21 @@
     <main class="p-3 p-lg-4">
     <section class="gt_panel mb-3" t-if="this.state.options" aria-label="Dashboard filters">
         <div class="gt_filters">
-            <label>Company<select class="form-select" t-on-change="(ev) => this.changeCompany(ev)" t-att-value="this.state.filters.company_id">
+            <label for="gt_filter_company">Company<select id="gt_filter_company" aria-label="Company" class="form-select" t-on-change="(ev) => this.changeCompany(ev)" t-att-value="this.state.filters.company_id">
                 <option t-foreach="this.state.options.companies" t-as="company" t-key="company.id" t-att-value="company.id" t-out="company.display_name"/>
             </select></label>
-            <label t-foreach="this.selects" t-as="filter" t-key="filter[0]"><t t-out="filter[1]"/>
-                <select class="form-select" t-att-value="this.state.filters[filter[0]] || ''" t-on-change="(ev) => this.changeFilter(filter[0], ev)">
+            <label t-foreach="this.selects" t-as="filter" t-key="filter[0]" t-att-for="'gt_filter_' + filter[0]"><t t-out="filter[1]"/>
+                <select class="form-select" t-att-id="'gt_filter_' + filter[0]" t-att-aria-label="filter[1]" t-att-value="this.state.filters[filter[0]] || ''" t-on-change="(ev) => this.changeFilter(filter[0], ev)">
                     <option value="">All</option><option t-foreach="this.state.options[filter[2]]" t-as="option" t-key="option.id" t-att-value="option.id" t-out="option.display_name"/>
                 </select>
             </label>
-            <label t-foreach="this.statusSelects" t-as="filter" t-key="filter[0]"><t t-out="filter[1]"/>
-                <select class="form-select" t-att-value="this.state.filters[filter[0]] || ''" t-on-change="(ev) => this.changeFilter(filter[0], ev)">
+            <label t-foreach="this.statusSelects" t-as="filter" t-key="filter[0]" t-att-for="'gt_filter_' + filter[0]"><t t-out="filter[1]"/>
+                <select class="form-select" t-att-id="'gt_filter_' + filter[0]" t-att-aria-label="filter[1]" t-att-value="this.state.filters[filter[0]] || ''" t-on-change="(ev) => this.changeFilter(filter[0], ev)">
                     <option value="">All</option><option t-foreach="this.state.options[filter[2]]" t-as="option" t-key="option[0]" t-att-value="option[0]" t-out="option[1]"/>
                 </select>
             </label>
-            <label>Dispatch from (UTC)<input type="date" class="form-control" t-att-value="this.state.filters.date_from || ''" t-on-change="(ev) => this.changeFilter('date_from', ev)"/></label>
-            <label>Dispatch through (UTC)<input type="date" class="form-control" t-att-value="this.state.filters.date_to || ''" t-on-change="(ev) => this.changeFilter('date_to', ev)"/></label>
+            <label for="gt_filter_from">Dispatch from (UTC)<input id="gt_filter_from" aria-label="Dispatch from (UTC)" type="date" class="form-control" t-att-value="this.state.filters.date_from || ''" t-on-change="(ev) => this.changeFilter('date_from', ev)"/></label>
+            <label for="gt_filter_to">Dispatch through (UTC)<input id="gt_filter_to" aria-label="Dispatch through (UTC)" type="date" class="form-control" t-att-value="this.state.filters.date_to || ''" t-on-change="(ev) => this.changeFilter('date_to', ev)"/></label>
         </div>
         <div class="d-flex gap-2 mt-3"><button class="btn btn-primary" t-on-click="() => this.load()" t-att-disabled="this.state.loading">Apply filters</button><button class="btn btn-secondary" t-on-click="() => this.reset()">Reset filters</button></div>
         <small class="d-block mt-2 text-muted">Dates select journeys with a completed dispatch in the inclusive UTC date range. Current status includes all attributable receipts. This is not an historical as-of report. Product/category filters select whole journeys, including their complete related facts. Choices show up to 200 accessible records.</small>
@@ -62,10 +62,10 @@
             </section>
         </div>
         <section class="gt_panel my-3"><div class="d-flex justify-content-between gap-2 flex-wrap"><h2>Warehouse route performance</h2><label>Sort by <select class="form-select" t-on-change="(ev) => { this.state.sort = ev.target.value; }"><option value="total">Total journeys</option><option value="active">Active journeys</option><option value="overdue">Overdue journeys</option></select></label></div>
-            <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Source → destination</th><th>Total</th><th>Active</th><th>Matched</th><th>Overdue</th><th>Possibly overdue</th><th>Open cases</th><th>Completed on time / late</th><th>On-time rate</th><th>Uncertain completions</th><th t-if="this.state.data.capabilities.financial">Known outstanding / overdue ? currency</th></tr></thead>
+            <div class="table-responsive"><table class="table align-middle"><thead><tr><th>Source → destination</th><th>Total</th><th>Active</th><th>Matched</th><th>Overdue</th><th>Possibly overdue</th><th>Open cases</th><th>Completed on time / late</th><th>On-time rate</th><th>Uncertain / excluded completions</th><th t-if="this.state.data.capabilities.financial">Known outstanding / overdue ? currency</th></tr></thead>
             <tbody><tr t-foreach="this.routes" t-as="route" t-key="route.source_id + ':' + route.destination_id"><td><t t-out="route.source"/> → <t t-out="route.destination"/></td>
                 <td t-foreach="['total','active','matched','overdue','possibly_overdue']" t-as="metric" t-key="metric"><button class="btn btn-link p-0" t-on-click="() => this.drill(metric, null, route)" t-out="route[metric] || 0"/></td>
-                <td t-out="route.open_cases || 0"/><td><t t-out="route.on_time || 0"/> / <t t-out="route.late || 0"/></td><td t-out="route.on_time_rate === null ? 'Not available' : route.on_time_rate + '%'"/><td t-out="route.uncertain || 0"/><td t-if="this.state.data.capabilities.financial"><div t-foreach="route.financial" t-as="value" t-key="value.currency_id"><t t-out="this.money(value.known_value, value.currency_id)"/> / <t t-out="this.money(value.known_overdue_value, value.currency_id)"/><small class="d-block">Missing cost: <t t-out="value.missing_cost_count"/> ? Uncertain: <t t-out="value.uncertain_count"/></small></div></td>
+                <td t-out="route.open_cases || 0"/><td><t t-out="route.on_time || 0"/> / <t t-out="route.late || 0"/></td><td t-out="route.on_time_rate === null ? 'Not available' : route.on_time_rate + '%'"/><td><t t-out="route.uncertain || 0"/> / <t t-out="route.excluded || 0"/></td><td t-if="this.state.data.capabilities.financial"><div t-foreach="route.financial" t-as="value" t-key="value.currency_id"><t t-out="this.money(value.known_value, value.currency_id)"/> / <t t-out="this.money(value.known_overdue_value, value.currency_id)"/><small class="d-block">Missing cost: <t t-out="value.missing_cost_count"/> ? Uncertain: <t t-out="value.uncertain_count"/></small></div></td>
             </tr></tbody></table></div><small>Only reliable completed outcomes enter the on-time denominator. Routes show up to 200 groups.</small>
         </section>
         <div class="gt_columns my-3"><section class="gt_panel"><h2>Investigator workload</h2><div class="table-responsive"><table class="table"><thead><tr><th>Investigator</th><th>Active</th><th>High priority</th><th>Past due</th><th>Pending</th><th>Reopened</th><th>Oldest case</th></tr></thead><tbody>

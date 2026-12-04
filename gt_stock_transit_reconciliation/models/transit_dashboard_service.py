@@ -156,6 +156,7 @@ class Dashboard(models.AbstractModel):
         for route in routes.values():
             denominator = route.get('on_time', 0) + route.get('late', 0)
             route['on_time_rate'] = round(100 * route.get('on_time', 0) / denominator, 1) if denominator else None
+            route['excluded'] = max(route.get('matched', 0) - denominator - route.get('uncertain', 0), 0)
         active_cases = case_domain + [('status', 'in', ACTIVE_CASES)]
         categories = [{'key': key, 'label': dict(cases._fields['discrepancy_type']._description_selection(self.env))[key], 'count': count}
             for key, count in cases._read_group(active_cases, ['discrepancy_type'], ['__count'])]
