@@ -67,3 +67,23 @@ class TestBackorders(TransitCase):
         j = self.sync(p)
         self.assertEqual(j.line_ids.gross_dispatched,80)
         self.assertEqual(j.physical_status,'matched')
+
+    def test_native_dispatch_and_receipt_returns(self):
+        p = self.picking(self.wa.lot_stock_id,self.company_transit)
+        r = self.picking(self.company_transit,self.w2.lot_stock_id,90,origins=p.move_ids,picking_type=self.w2.int_type_id)
+        self.complete(p,100)
+        self.complete(r,90)
+        dispatch_return = p._create_return()
+        dispatch_return.move_ids.product_uom_qty = 10
+        dispatch_return.action_confirm()
+        self.complete(dispatch_return,10)
+        j = self.sync(p)
+        self.assertEqual(j.line_ids.net_dispatched,90)
+        self.assertEqual(j.physical_status,'matched')
+        receipt_return = r._create_return()
+        receipt_return.move_ids.product_uom_qty = 5
+        receipt_return.action_confirm()
+        self.complete(receipt_return,5)
+        j.action_refresh()
+        self.assertEqual(j.line_ids.net_received,85)
+        self.assertEqual(j.line_ids.outstanding,5)

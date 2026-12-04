@@ -166,3 +166,27 @@ class TestEngineEdgeCases(TransitCase):
         revoke.action_confirm()
         self.assertEqual(snapshot(), before)
         self.assertFalse(manual.active)
+
+    def test_changed_manual_source_tracking_preserves_review_history(self):
+        lots = self.env['stock.lot'].create([{'name': name, 'product_id': self.lot_product.id,
+            'company_id': self.a.id} for name in ['REVIEW-ORIGINAL', 'REVIEW-CHANGED']])
+        dispatch, receipt = self.pair(10, 10, self.lot_product, lots[0])
+        receipt.move_orig_ids = False
+        self.env['gt.transit.route.policy'].create({'name': 'Tracked reviewed route', 'company_id': self.a.id,
+            'source_warehouse_id': self.wa.id, 'destination_warehouse_id': self.w2.id,
+            'transit_location_id': self.company_transit.id, 'duration_hours': 4})
+        journey = self.sync(dispatch)
+        wizard = self.wizard(journey, receipt)
+        wizard.action_preview()
+        wizard.action_confirm()
+        manual = journey.move_link_ids.filtered(lambda link: link.attribution_method == 'manual')
+        self.env.flush_all()
+        # Controlled legacy-source correction: preserve actual historical decision
+        # while the current source line acquires a contradictory lot identity.
+        self.env.cr.execute('UPDATE stock_move_line SET lot_id=%s WHERE id=%s', [lots[1].id, receipt.move_line_ids.id])
+        self.env.invalidate_all(flush=False)
+        journey.with_user(self.manager).action_refresh()
+        self.assertEqual(journey.physical_status, 'unmatched')
+        self.assertIn('manual_conflict', journey.finding_ids.mapped('code'))
+        self.assertEqual(manual.lot_id, lots[0])
+        self.assertEqual(manual.review_reference, wizard.justification)

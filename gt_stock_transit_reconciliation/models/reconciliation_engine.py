@@ -73,6 +73,12 @@ class Engine(models.AbstractModel):
         ancestors = [int(x) for x in (location.parent_path or '').split('/') if x]
         return self.env['stock.warehouse'].search([('company_id', '=', company.id), ('view_location_id', 'in', ancestors)])
 
+    def _warehouse_signature(self, moves, company):
+        locations = moves.location_id | moves.location_dest_id | moves.move_line_ids.location_id | moves.move_line_ids.location_dest_id
+        ancestors = {int(x) for loc in locations for x in (loc.parent_path or '').split('/') if x}
+        warehouses = self.env['stock.warehouse'].search([('company_id', '=', company.id), ('view_location_id', 'in', sorted(ancestors))])
+        return [(w.id, w.view_location_id.id) for w in warehouses.sorted('id')]
+
     def _boundary(self, move):
         if move.is_inventory or move.is_scrap or not move.product_id.is_storable:
             return None
@@ -382,11 +388,15 @@ class Engine(models.AbstractModel):
         for link in manual:
             contributions = [c for c in contributions if c[0] != link.move_line_id]
             roots = receipt_roots.get(link.move_id.id, set())
+            ml = link.move_line_id
+            identity_changed = (ml.product_id != link.line_id.product_id or ml.lot_id != link.line_id.lot_id
+                or ml.owner_id != link.line_id.owner_id or ml.uom_id != link.source_uom_id
+                or ml.location_id != link.source_location_id or ml.location_dest_id != link.destination_location_id)
             conflict = (link.move_id.state != 'done' or self._boundary(link.move_id) != link.contribution_type or
-                (link.contribution_type == 'receipt' and len(roots) == 1 and not own_anchors.intersection(roots)))
+                identity_changed or (link.contribution_type == 'receipt' and len(roots) == 1 and not own_anchors.intersection(roots)))
             if conflict:
                 finding('manual_conflict', link.id, 'uncertain', 'Manual evidence retained; automatic source attribution differs.')
-            if link.move_id.state != 'done':
+            if link.move_id.state != 'done' or identity_changed:
                 continue
             contributions.append((link.move_line_id, link.contribution_type, link.normalized_quantity, 'manual', link))
             if link.product_id.uom_id.compare(manual_capacity[link.move_line_id.id], self._quantity(link.move_line_id)) < 0:
@@ -412,11 +422,13 @@ class Engine(models.AbstractModel):
             warnings[code + ':' + str(key)] = {'code': code, 'severity': severity, 'detail': detail}
 
         manual = journey.move_link_ids.filtered(lambda l: l.attribution_method == 'manual')
+        related_manual = self.env['gt.transit.move.link'].sudo().search([
+            ('move_id', 'in', moves.ids), ('attribution_method', '=', 'manual')], order='id')
         revision = digest([self._snapshot(moves),
-            [(l.id, l.move_line_id.id, l.normalized_quantity, l.review_reference) for l in manual],
+            [(l.id, l.reconciliation_id.id, l.move_line_id.id, l.normalized_quantity, l.review_reference) for l in related_manual],
             journey.source_warehouse_id.id, journey.destination_warehouse_id.id, journey.transit_location_id.id,
             journey.source_warehouse_id.view_location_id.id, journey.destination_warehouse_id.view_location_id.id,
-            [(w.id, w.view_location_id.id) for w in self.env['stock.warehouse'].search([('company_id', '=', journey.company_id.id)])],
+            self._warehouse_signature(moves, journey.company_id),
             journey.route_policy_id.id, journey.route_policy_id.duration_hours, journey.route_policy_id.responsible_id.id,
             self.env['decimal.precision'].precision_get('Product Unit')])
         if set(journey.source_move_ids.ids) != set(moves.ids):
