@@ -50,7 +50,8 @@
     <field name="inherit_id" ref="stock.view_picking_form"/>
     <field name="arch" type="xml">
       <xpath expr="//header" position="inside">
-        <button name="action_transit_synchronize" type="object" string="Synchronize Transfer" groups="gt_stock_transit_reconciliation.group_manager" invisible="state not in ('done', 'cancel')"/>
+        <field name="transit_sync_eligible" invisible="1"/>
+        <button name="action_transit_synchronize" type="object" string="Synchronize Transfer" groups="gt_stock_transit_reconciliation.group_manager" invisible="not transit_sync_eligible or state not in ('done', 'cancel')"/>
       </xpath>
     </field>
   </record>

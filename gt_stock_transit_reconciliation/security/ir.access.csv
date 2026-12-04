@@ -9,10 +9,4 @@ access_route_policy_user,route_policy,gt.transit.route.policy,group_user,r,
 access_route_policy_manager,route_policy,gt.transit.route.policy,group_manager,cru,
 access_audit_user,audit,gt.transit.audit,group_user,r,
 access_finding_user,finding,gt.transit.finding,group_user,r,
-access_manual_user,manual,gt.transit.manual.allocation,group_user,r,
-access_match_manager,matching,gt.transit.match.wizard,group_manager,crud,
-restriction_finding_company,Finding company restriction,gt.transit.finding,,crud,"[('company_id', 'in', company_ids)]"
-restriction_manual_company,Manual company restriction,gt.transit.manual.allocation,,crud,"[('company_id', 'in', company_ids)]"
-restriction_match_company,Wizard company restriction,gt.transit.match.wizard,,crud,"[('company_id', 'in', company_ids)]"
-access_finding_user,finding,gt.transit.finding,group_user,r,
 access_match_manager,match_wizard,gt.transit.match.wizard,group_manager,crud,

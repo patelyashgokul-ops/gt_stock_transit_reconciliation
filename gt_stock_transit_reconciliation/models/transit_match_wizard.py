@@ -9,6 +9,7 @@ class MatchWizard(models.TransientModel):
     _name = 'gt.transit.match.wizard'
     _description = 'Review a source movement allocation'
     reconciliation_id = fields.Many2one('gt.transit.reconciliation', required=True)
+    company_id = fields.Many2one(related='reconciliation_id.company_id', store=True)
     move_line_id = fields.Many2one('stock.move.line', required=True)
     quantity = fields.Float(required=True, string='Allocate in product reference UoM')
     justification = fields.Text(required=True)
@@ -56,7 +57,7 @@ class MatchWizard(models.TransientModel):
         expected = journey.source_warehouse_id if kind == 'dispatch' else journey.destination_warehouse_id
         if transit != journey.transit_location_id or engine._warehouse(internal, journey.company_id) != expected:
             raise ValidationError('The actual movement does not cross the reviewed journey boundaries.')
-        if ml.product_id.tracking != 'none' and not ml.lot_id:
+        if bool(ml.product_id.tracking) and not ml.lot_id:
             raise ValidationError('Required source tracking identity is missing.')
         capacity = engine._quantity(ml)
         links = self.env['gt.transit.move.link'].sudo().search([('move_line_id', '=', ml.id)])

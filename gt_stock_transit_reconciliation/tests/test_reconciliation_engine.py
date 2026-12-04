@@ -185,7 +185,7 @@ class TestReconciliationEngine(TransitCase):
     def test_p2_35_circular_graph(self):
         d, r = self.pair()
         d.move_orig_ids = r
-        self.assertEqual(len(self.env['gt.transit.engine']._graph(d,self.a)),2)
+        self.assertEqual(len(self.env['gt.transit.engine'].with_user(self.manager)._graph(d.with_user(self.manager),self.a.with_user(self.manager))),2)
 
     def test_p2_41_42_50_55_idempotency_revision(self):
         d, r = self.pair()
@@ -203,7 +203,9 @@ class TestReconciliationEngine(TransitCase):
 
     def test_p2_46_47_company_scope(self):
         d, r = self.pair()
-        r.company_id = self.b
+        # Controlled anomaly: normal Odoo operations prohibit a cross-company edge.
+        self.env.cr.execute('UPDATE stock_move SET company_id=%s WHERE id=%s', [self.b.id,r.id])
+        self.env.invalidate_all()
         with self.assertRaises(AccessError):
             self.sync(d)
 

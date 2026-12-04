@@ -101,6 +101,19 @@ class Engine(models.AbstractModel):
             if not frontier:
                 break
             self._authorize(company, frontier)
+            # Record rules may hide an inconsistent foreign endpoint from an
+            # ORM relation. Detect its existence without exposing its identity.
+            self.env.cr.execute('''SELECT EXISTS (
+                SELECT 1 FROM stock_move_move_rel rel
+                JOIN stock_move m ON m.id=rel.move_dest_id
+                WHERE rel.move_orig_id IN %s AND m.company_id<>%s
+                UNION ALL
+                SELECT 1 FROM stock_move_move_rel rel
+                JOIN stock_move m ON m.id=rel.move_orig_id
+                WHERE rel.move_dest_id IN %s AND m.company_id<>%s)''',
+                [tuple(frontier.ids), company.id, tuple(frontier.ids), company.id])
+            if self.env.cr.fetchone()[0]:
+                raise AccessError('Movement chain crosses a company boundary.')
             if len(seen) + len(frontier) > self._graph_limit:
                 raise UserError('Movement chain exceeds the safe 1000-move limit; review a smaller chain.')
             seen |= frontier
@@ -328,14 +341,14 @@ class Engine(models.AbstractModel):
             invalid = product.uom_id.compare(nd, 0) < 0 or product.uom_id.compare(nr, 0) < 0
             if invalid:
                 finding('invalid_reversal', str(key), 'difference', 'Reversal exceeds original identity quantity; negative net remains visible.')
-            if product.tracking != 'none' and not key[1]:
+            if bool(product.tracking) and not key[1]:
                 finding('missing_tracking', str(key), 'difference', 'Actual movement is missing required lot or serial.')
             if product.tracking == 'serial' and any(product.uom_id.compare(totals[k], 1) > 0 for k in totals):
                 finding('duplicate_serial', str(key), 'difference', 'Duplicate or invalid serial quantity contributions.')
             if delta:
                 code = 'outstanding' if delta > 0 else 'excess_receipt'
                 severity = 'pending' if delta > 0 else 'difference'
-                if product.tracking != 'none':
+                if bool(product.tracking):
                     code = ('missing_' if delta > 0 else 'unexpected_') + product.tracking
                     # Missing tracked stock alone can still be normally in transit.
                     severity = 'difference' if totals['receipt'] or delta < 0 else 'pending'
@@ -419,6 +432,12 @@ class Reconciliation(models.Model):
 
 class Picking(models.Model):
     _inherit = 'stock.picking'
+    transit_sync_eligible = fields.Boolean(compute='_compute_transit_sync_eligible')
+
+    @api.depends('move_ids.location_id', 'move_ids.location_dest_id')
+    def _compute_transit_sync_eligible(self):
+        for picking in self:
+            picking.transit_sync_eligible = any(self.env['gt.transit.engine']._boundary(m) for m in picking.move_ids)
 
     def action_transit_synchronize(self):
         self.ensure_one()
