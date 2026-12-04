@@ -70,6 +70,9 @@ class TestPhase3(TransitCase):
                 self.policy.write(vals)
         with self.assertRaises(ValidationError), self.cr.savepoint():
             self.policy.write({'company_id': self.b.id})
+        for vals in [{'company_id': self.b.id}, {'code': 'REPLACED_IDENTITY'}]:
+            with self.assertRaises(ValidationError):
+                self.reason.write(vals)
 
     def test_p3_05_06_missing_conflicting_policy(self):
         journey, _, _ = self.route()

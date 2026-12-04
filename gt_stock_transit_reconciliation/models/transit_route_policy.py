@@ -45,6 +45,9 @@ class Policy(models.Model):
             record.duration_hours = record.duration_display * (24 if record.duration_unit == 'days' else 1)
 
     def write(self, vals):
+        self.check_access('write')
+        if 'company_id' in vals and any(record.company_id.id != vals['company_id'] for record in self):
+            raise ValidationError('A route policy company is immutable. Archive it and create a new policy for another company.')
         if 'revision' in vals:
             raise AccessError('Policy revision is system managed.')
         result = super().write(vals)

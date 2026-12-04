@@ -25,3 +25,11 @@ class Reason(models.Model):
         help='Empty means all types, subject to the legacy single-type restriction if configured.')
     discrepancy_type = fields.Selection([('shortage', 'Shortage'), ('excess_receipt', 'Excess Receipt'), ('damage', 'Damage'), ('missing_lot', 'Missing Lot'), ('unexpected_lot', 'Unexpected Lot'), ('missing_serial', 'Missing Serial'), ('unexpected_serial', 'Unexpected Serial'), ('overdue_transit', 'Overdue Transit'), ('missing_movement_linkage', 'Missing Movement Linkage'), ('ambiguous_movement_attribution', 'Ambiguous Movement Attribution'), ('other', 'Other')])
     _code_unique = models.UniqueIndex('(COALESCE(company_id, 0), code)')
+
+    def write(self, vals):
+        self.check_access('write')
+        for reason in self:
+            if ('company_id' in vals and (vals['company_id'] or False) != (reason.company_id.id or False)) or (
+                    'code' in vals and vals['code'] != reason.code):
+                raise ValidationError('Reason code and company scope are stable identities. Archive this reason and create a new configuration.')
+        return super().write(vals)
