@@ -153,7 +153,7 @@ class TestReleaseScenarios(TransitCase):
         links=j.move_link_ids.filtered(lambda l:l.attribution_method=='manual')
         self.assertTrue(links)
         self.assertEqual(sum(links.mapped('normalized_quantity')),10)
-        self.assertTrue(all(links.mapped('manual_reason')))
+        self.assertTrue(all(links.mapped('review_reference')))
 
 
 class TestReleaseFinancial(TransitCase):
