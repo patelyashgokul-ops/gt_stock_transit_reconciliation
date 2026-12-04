@@ -24,6 +24,7 @@
         <field name="initialized_at"/>
         <field name="discovery_at"/>
         <field name="last_success_at"/>
+<field name="operational_warning"/>
       </list>
     </field>
   </record>
@@ -57,6 +58,7 @@
             <field name="initialized_at"/>
             <field name="discovery_at"/>
             <field name="last_success_at"/>
+<field name="operational_warning"/>
           </group>
         </sheet>
       </form>

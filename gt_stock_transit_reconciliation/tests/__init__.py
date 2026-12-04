@@ -4,3 +4,4 @@ from . import test_manual_matching, test_backorders
 from . import test_native_workflows
 from . import test_engine_edge_cases
 from . import test_phase3
+from . import test_phase4

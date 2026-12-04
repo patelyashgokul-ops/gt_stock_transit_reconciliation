@@ -34,10 +34,12 @@ class Configuration(models.Model):
     discovery_at = fields.Datetime(readonly=True)
     discovery_id = fields.Integer(readonly=True)
     recovery_id = fields.Integer(readonly=True)
+    recovery_journey_id = fields.Integer(readonly=True)
     aging_id = fields.Integer(readonly=True)
     cost_id = fields.Integer(readonly=True)
     reminder_id = fields.Integer(readonly=True)
     last_success_at = fields.Datetime(readonly=True)
+    operational_warning = fields.Char(readonly=True)
     _company_unique = models.Constraint('UNIQUE(company_id)', 'One automation configuration per company.')
 
     def _authorize(self):
@@ -65,7 +67,7 @@ class Configuration(models.Model):
 
     def write(self, vals):
         self._authorize()
-        if not self.env.su and set(vals) & {'initialized_at', 'discovery_at', 'discovery_id', 'recovery_id', 'aging_id', 'cost_id', 'reminder_id', 'last_success_at', 'company_id'}:
+        if not self.env.su and set(vals) & {'initialized_at', 'discovery_at', 'discovery_id', 'recovery_id', 'recovery_journey_id', 'aging_id', 'cost_id', 'reminder_id', 'last_success_at', 'company_id'}:
             raise AccessError('Automation checkpoints and company identity are protected.')
         return super().write(vals)
 
@@ -215,6 +217,10 @@ class Automation(models.AbstractModel):
         recovery = self.env['stock.move'].search(domain, order='id', limit=cfg.batch_size)
         self.env['gt.transit.sync.job']._request(recovery, 'recovery')
         cfg.sudo().write({'recovery_id': recovery[-1].id if recovery else 0})
+        known = self.env['gt.transit.reconciliation'].search([('company_id', '=', cfg.company_id.id),
+            ('id', '>', cfg.recovery_journey_id)], order='id', limit=cfg.batch_size)
+        self.env['gt.transit.sync.job']._request(known.anchor_move_id, 'recovery')
+        cfg.sudo().write({'recovery_journey_id': known[-1].id if known else 0})
         return moves
 
     def _process(self, cfg, manual=False):
@@ -266,6 +272,17 @@ class Automation(models.AbstractModel):
                 'company_id': cfg.company_id.id, 'job_id': job.id, 'actor_id': self.env.uid,
                 'requested_by': job.requested_by.id, 'trigger': job.trigger, 'started_at': started,
                 'completed_at': fields.Datetime.now(), 'outcome': outcome, 'error_summary': job.error_summary})
+            if job.state == 'failed' and cfg.alert_enabled:
+                try:
+                    with self.env.cr.savepoint():
+                        delivered = self.env['gt.transit.notice']._notify(cfg, 'synchronization_failure', cfg.reviewer_id, [job.id, job.attempts])
+                        if not delivered and not cfg.reviewer_id:
+                            cfg.sudo().write({'operational_warning': 'Synchronization failed; configure an authorized review recipient.'})
+                except (OperationalError, IntegrityError):
+                    raise
+                except Exception as exc:
+                    cfg.sudo().write({'operational_warning': 'Manager failure activity could not be created; review failed synchronization work.'})
+                    _logger.warning('Transit failure activity unavailable for company %s (%s)', cfg.company_id.id, type(exc).__name__)
         return len(jobs)
 
     def _monitor(self, cfg):
@@ -298,7 +315,7 @@ class Automation(models.AbstractModel):
     def _cron(self, mode):
         if not self.env.user.has_group(GROUP + 'manager'):
             raise AccessError('Authorized automation user required.')
-        configurations = self.env['gt.transit.automation.config'].search([
+        configurations = self.env['gt.transit.automation.config'].with_context(allowed_company_ids=self.env.user.company_ids.ids).search([
             ('company_id', 'in', self.env.user.company_ids.ids), ('enabled', '=', True)], order='company_id')
         for original in configurations:
             service = self.with_context(allowed_company_ids=[original.company_id.id]).with_company(original.company_id)
@@ -331,7 +348,7 @@ class Journey(models.Model):
             # Non-financial operational metadata only, accessible under existing company rules.
             jobs = self.env['gt.transit.sync.job'].sudo().search([('company_id', '=', journey.company_id.id),
                 ('source_id', 'in', journey.source_move_ids.ids + journey.anchor_move_id.ids)])
-            journey.last_sync_attempt = max(jobs.mapped('processing_at'), default=False)
+            journey.last_sync_attempt = max((t for t in jobs.mapped('processing_at') if t), default=False)
             journey.sync_pending = any(j.state in ('pending', 'processing', 'retry_scheduled') for j in jobs)
             journey.synchronization_status = 'Pending' if journey.sync_pending else 'Failed' if any(j.state == 'failed' for j in jobs) else 'Current snapshot' if journey.last_successful_refresh else 'Not refreshed'
 
