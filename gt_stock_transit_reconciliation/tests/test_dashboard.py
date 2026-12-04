@@ -13,6 +13,7 @@ class TestDashboard(TransitCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        cls.user.group_ids |= cls.env.ref('base.group_allow_export')
         cls.product.with_company(cls.a).standard_price = 20
         cls.dashboard = cls.env['gt.transit.dashboard.service'].with_user(cls.manager)
         cls.normal_dashboard = cls.dashboard.with_user(cls.user)
