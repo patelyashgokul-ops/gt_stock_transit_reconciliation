@@ -224,6 +224,7 @@ class TestPhase3(TransitCase):
         self.assertEqual(rejected.decision, 'rejected')
         self.assertEqual(case.status, 'resolved')
         self.assertEqual(case.current_proposal_id.reviewed_by, self.reviewer)
+        self.assertEqual(case.reconciliation_id.investigation_status, 'closed')
 
     def test_p3_44_stale_stock_blocks_approval(self):
         case = self.prepare()

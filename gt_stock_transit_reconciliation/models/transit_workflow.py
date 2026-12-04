@@ -175,6 +175,7 @@ class Case(models.Model):
                     (record | overlaps)._set({'damage_overlap': True})
             if record.responsible_id:
                 record._activity('assigned', record.responsible_id)
+            record._update_investigation_status()
             records |= record
         return records
 
@@ -224,6 +225,15 @@ class Case(models.Model):
         old = self.status
         self._set({'status': target, 'case_revision': self.case_revision + 1})
         self._event(event, explanation, old, target)
+        self._update_investigation_status()
+
+    def _update_investigation_status(self):
+        self._authorize()
+        journey = self.reconciliation_id
+        domain = [('reconciliation_id', '=', journey.id)]
+        status = 'open' if self.search_count(domain + [('status', '!=', 'resolved')], limit=1) else 'closed'
+        if journey.investigation_status != status:
+            journey.sudo().write({'investigation_status': status})
 
     def action_assign_investigator(self, user_id=None, expected_revision=None):
         self._authorize(manager=True)
