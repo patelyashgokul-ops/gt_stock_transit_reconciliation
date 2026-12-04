@@ -246,6 +246,8 @@ class TestReconciliationEngine(TransitCase):
         d, r = self.pair(10,5)
         j = self.sync(d)
         case = self.env['gt.transit.discrepancy'].create({'reconciliation_id':j.id, 'discrepancy_type':'other'})
-        case.sudo().write({'status':'resolved'})
+        # Controlled future Phase 3 metadata fixture; ordinary RPC cannot set it.
+        self.env.cr.execute("UPDATE gt_transit_discrepancy SET status='resolved' WHERE id=%s", [case.id])
+        case.invalidate_recordset()
         j.action_refresh()
         self.assertEqual(j.physical_status, 'partially_received')

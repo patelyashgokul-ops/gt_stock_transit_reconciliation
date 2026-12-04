@@ -25,7 +25,7 @@ class TestBackorders(TransitCase):
 
     def sync(self, p):
         action = p.with_user(self.manager).action_transit_synchronize()
-        return self.env['gt.transit.reconciliation'].browse(action['domain'][0][2])
+        return self.env['gt.transit.reconciliation'].with_user(self.manager).browse(action['domain'][0][2])
 
     def test_p2_14_15_dispatch_receipt_backorders(self):
         self.env['stock.quant']._update_available_quantity(self.product,self.wa.lot_stock_id,100)
