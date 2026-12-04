@@ -606,6 +606,35 @@ class TestPhase4(TransitCase):
         self.assertEqual(job.state, 'completed')
         self.assertFalse(self.cfg.activity_ids)
 
+    def ambiguous_routes(self):
+        first, planned = self.route()
+        second, planned2 = self.route()
+        shared = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 50)
+        shared.move_orig_ids = first | second
+        return first, second
+
+    def test_p4_historical_excludes_previously_unmatched(self):
+        first, second = self.ambiguous_routes()
+        j = self.sync(first)
+        self.assertEqual(j.physical_status, 'unmatched')
+        wizard = self.wizard(include_unmatched=False)
+        wizard.action_preview()
+        self.assertIn('Eligible: 0;', wizard.preview)
+
+    def test_p4_historical_counts_unique_related_journeys(self):
+        first, second = self.ambiguous_routes()
+        action = self.wizard().action_execute()
+        run = self.env['gt.transit.sync.run'].with_user(self.manager).browse(action['res_id'])
+        self.process()
+        run.action_continue()
+        self.assertEqual(run.candidate_count, 2)
+        self.assertEqual(run.processed_count, 2)
+        self.assertEqual(run.created_count, 2)
+        self.assertEqual(run.unchanged_count, 0)
+        self.assertEqual(run.unmatched_count, 2)
+        self.assertEqual(len(run.result_ids), 2)
+        self.assertFalse(run.counter_warning)
+
     def test_p4_24_35_historical_unmatched_business_result(self):
         d = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
         wizard = self.wizard(destination_warehouse_id=False)

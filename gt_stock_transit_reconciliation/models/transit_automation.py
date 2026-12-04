@@ -280,6 +280,8 @@ class Automation(models.AbstractModel):
                     cfg.sudo().write({'last_success_at': fields.Datetime.now()})
                     result = 'unmatched' if outcome == 'unmatched' else 'created' if any(j.id not in before for j in journeys) else 'updated' if any(before[j.id] != j.source_revision for j in journeys) else 'unchanged'
                     items = self.env['gt.transit.sync.run.item'].search([('job_id', '=', job.id), ('result', '=', False), ('generation', '<=', generation)])
+                    for run in items.run_id:
+                        run._record_results(journeys, before, job)
                     items.sudo().write({'result': result})
             except (OperationalError, IntegrityError):
                 # Odoo retries database conflicts at transaction boundaries. Never consume a stale RR snapshot.

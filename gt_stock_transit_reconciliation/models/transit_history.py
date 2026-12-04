@@ -63,6 +63,7 @@ class HistoricalWizard(models.TransientModel):
             f'Route: {self.source_warehouse_id.display_name or "All"} → {self.destination_warehouse_id.display_name or "All"}\n'
             f'{label}\nEligible: {candidates}; existing: {len(existing_ids)}; potential new: {len(new_anchors)}; potential unmatched: {unmatched}\n'
             'Current reconciliation includes attributable receipts outside this range. No historical as-of reconstruction. '
+            'Existing and potential-new counts are preliminary direct-anchor counts; related graphs may reuse orphan records or include additional journeys. '
             'Completed historical journeys do not receive obsolete overdue reminders. Revalidated at execution.'})
         return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
 
@@ -72,7 +73,7 @@ class HistoricalWizard(models.TransientModel):
         last = self.env['stock.move'].search(run._domain(filters), order='id desc', limit=1)
         record = run.sudo().with_context({}).create({'company_id': self.company_id.id, 'requested_by': self.env.uid,
             'filters': filters, 'batch_size': self.batch_size, 'ceiling_id': last.id or 0,
-            'started_at': fields.Datetime.now()}).with_env(self.env)
+            'started_at': fields.Datetime.now(), 'metrics_mode': 'journey'}).with_env(self.env)
         record._advance()
         return {'type': 'ir.actions.act_window', 'res_model': record._name, 'res_id': record.id, 'view_mode': 'form'}
 
@@ -93,6 +94,9 @@ class HistoricalRun(models.Model):
     completed_at = fields.Datetime()
     state = fields.Selection([('processing', 'Processing'), ('completed', 'Completed'), ('failed', 'Completed with failures')], default='processing', index=True)
     item_ids = fields.One2many('gt.transit.sync.run.item', 'run_id')
+    result_ids = fields.One2many('gt.transit.sync.run.result', 'run_id')
+    metrics_mode = fields.Selection([('legacy', 'Legacy source outcomes'), ('journey', 'Unique reconciliation outcomes')], default='legacy', required=True)
+    counter_warning = fields.Char(compute='_counts')
     candidate_count = fields.Integer(compute='_counts')
     processed_count = fields.Integer(compute='_counts')
     created_count = fields.Integer(compute='_counts')
@@ -108,13 +112,21 @@ class HistoricalRun(models.Model):
         for run, result, count in self.env['gt.transit.sync.run.item']._read_group(
                 [('run_id', 'in', self.ids)], ['run_id', 'result'], ['__count']):
             counts.setdefault(run.id, {})[result] = count
+        outcomes = {}
+        for run, result, unmatched, count in self.env['gt.transit.sync.run.result']._read_group(
+                [('run_id', 'in', self.ids)], ['run_id', 'physical_result', 'unmatched'], ['__count']):
+            bucket = outcomes.setdefault(run.id, {})
+            bucket[result] = bucket.get(result, 0) + count
+            if unmatched:
+                bucket['unmatched'] = bucket.get('unmatched', 0) + count
         for run in self:
             results = counts.get(run.id, {})
             run.candidate_count = sum(results.values())
             run.processed_count = sum(count for status, count in results.items() if status and status != 'failed')
             for key in ('created', 'updated', 'unchanged', 'unmatched', 'failed'):
-                run[key + '_count'] = results.get(key, 0)
+                run[key + '_count'] = (results if key == 'failed' or run.metrics_mode == 'legacy' else outcomes.get(run.id, {})).get(key, 0)
             run.remaining_count = results.get(False, 0)
+            run.counter_warning = 'Legacy counts describe source outcomes; unique reconciliation totals were not captured. Re-run for unique totals.' if run.metrics_mode == 'legacy' else False
 
     def _domain(self, filters):
         company = self.env['res.company'].browse(filters['company_id'])
@@ -139,7 +151,32 @@ class HistoricalRun(models.Model):
         existing = self._existing(move)
         if existing and not filters['refresh_existing']:
             return False
+        if existing.physical_status == 'unmatched' and not filters['include_unmatched']:
+            return False
         return filters['include_unmatched'] or bool(dest)
+
+    def _record_results(self, journeys, before, job):
+        """One result per affected journey, even when many sources share it."""
+        self.ensure_one()
+        self.env['gt.transit.engine']._authorize(self.company_id, self)
+        self.env['gt.transit.engine']._authorize(self.company_id, journeys)
+        if self.metrics_mode != 'journey':
+            return
+        priority = {'unchanged': 0, 'updated': 1, 'created': 2}
+        results = self.env['gt.transit.sync.run.result']
+        for journey in journeys:
+            status = 'created' if journey.id not in before else 'updated' if before[journey.id] != journey.source_revision else 'unchanged'
+            entry = results.search([('company_id', '=', self.company_id.id), ('run_id', '=', self.id), ('reconciliation_id', '=', journey.id)], limit=1)
+            vals = {'unmatched': journey.physical_status == 'unmatched', 'source_after': journey.source_revision,
+                    'actor_id': self.env.uid, 'processed_at': fields.Datetime.now(), 'job_id': job.id}
+            if entry:
+                if priority[status] > priority[entry.physical_result]:
+                    vals['physical_result'] = status
+                entry.sudo().write(vals)
+            else:
+                results.sudo().with_context({}).create(dict(vals, company_id=self.company_id.id,
+                    run_id=self.id, reconciliation_id=journey.id, physical_result=status,
+                    source_before=before.get(journey.id)))
 
     def _advance(self):
         self.ensure_one()
@@ -200,3 +237,21 @@ class HistoricalItem(models.Model):
     generation = fields.Integer(required=True)
     result = fields.Selection([(k, k.title()) for k in ['created', 'updated', 'unchanged', 'unmatched', 'failed']])
     _source_unique = models.Constraint('UNIQUE(run_id, job_id)', 'One source contribution per historical request.')
+
+
+class HistoricalResult(models.Model):
+    _name = 'gt.transit.sync.run.result'
+    _description = 'Protected unique historical journey outcome'
+    _inherit = 'gt.transit.protected'
+    _check_company_auto = True
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    run_id = fields.Many2one('gt.transit.sync.run', required=True, check_company=True, ondelete='restrict', index=True)
+    reconciliation_id = fields.Many2one('gt.transit.reconciliation', required=True, check_company=True, ondelete='restrict', index=True)
+    job_id = fields.Many2one('gt.transit.sync.job', required=True, check_company=True, ondelete='restrict')
+    physical_result = fields.Selection([(k, k.title()) for k in ['created', 'updated', 'unchanged']], required=True)
+    unmatched = fields.Boolean()
+    source_before = fields.Char()
+    source_after = fields.Char()
+    actor_id = fields.Many2one('res.users', required=True)
+    processed_at = fields.Datetime(required=True)
+    _journey_unique = models.Constraint('UNIQUE(run_id, reconciliation_id)', 'A historical run counts each affected reconciliation once.')
