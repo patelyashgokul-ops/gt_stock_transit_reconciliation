@@ -515,7 +515,7 @@ class Engine(models.AbstractModel):
                 'ambiguous': True, 'invalid_source': invalid, 'matching_status': 'unmatched',
                 # Earliest possible age only: no invented FIFO aging of pooled stock.
                 'outstanding_since': min((c[0].move_id.date for c in entries if c[1] == 'dispatch'), default=False) if delta > 0 else False})
-        if outstanding and any(m.state == 'cancel' and self._boundary(m) == 'receipt' for m in moves):
+        if outstanding and any(m.state == 'cancel' and accepted.get(m.id) == 'receipt' for m in moves):
             finding('cancelled_receipt_shortage', 'journey', 'difference', 'Cancelled destination demand leaves physically outstanding stock.')
         if not accepted and moves.filtered(lambda m: m.state == 'done'):
             finding('missing_linkage', 'journey', 'uncertain', 'No attributable boundary chain.')

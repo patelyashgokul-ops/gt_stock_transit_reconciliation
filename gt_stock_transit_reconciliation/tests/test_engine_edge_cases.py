@@ -208,3 +208,16 @@ class TestEngineEdgeCases(TransitCase):
         self.assertNotEqual(journey.source_revision, revision)
         self.assertEqual(journey.physical_status, 'unmatched')
         self.assertIn('invalid_uom_or_quantity', journey.finding_ids.mapped('code'))
+
+    def test_cancelled_return_demand_is_not_a_cancelled_receipt_shortage(self):
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        self.planned_receipt(dispatch)
+        cancelled_return = self.env['stock.move'].create({'company_id': self.a.id,
+            'product_id': self.product.id, 'uom_id': self.product.uom_id.id, 'product_uom_qty': 10,
+            'location_id': self.company_transit.id, 'location_dest_id': self.wa.lot_stock_id.id,
+            'origin_returned_move_id': dispatch.id})
+        cancelled_return._action_cancel()
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status, 'in_transit')
+        self.assertEqual(journey.line_ids.outstanding, 10)
+        self.assertNotIn('cancelled_receipt_shortage', journey.finding_ids.mapped('code'))
