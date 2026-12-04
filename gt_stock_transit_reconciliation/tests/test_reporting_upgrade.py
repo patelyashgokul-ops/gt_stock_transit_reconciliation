@@ -18,7 +18,7 @@ class TestReportingUpgrade(TransitCase):
         return module.migrate
 
     def line(self):
-        dispatch, _receipt = self.route()
+        dispatch, _receipt = self.route(received=70)
         journey = self.env['gt.transit.engine'].with_user(self.manager)._sync_moves(dispatch)
         self.env.flush_all()
         return journey.line_ids
