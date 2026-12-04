@@ -8,6 +8,7 @@ class Notice(models.Model):
     _name = 'gt.transit.notice'
     _description = 'Protected transit notification delivery identity'
     _inherit = 'gt.transit.protected'
+    _check_company_auto = True
     company_id = fields.Many2one('res.company', required=True, index=True)
     identity = fields.Char(required=True, index=True)
     model_name = fields.Char(required=True)
@@ -16,9 +17,10 @@ class Notice(models.Model):
     recipient_id = fields.Many2one('res.users', required=True)
     activity_id = fields.Many2one('mail.activity', ondelete='set null')
     delivered_at = fields.Datetime(required=True)
+    work_id = fields.Many2one('gt.transit.sync.job', check_company=True, ondelete='restrict', index=True)
     _identity_unique = models.Constraint('UNIQUE(company_id, identity)', 'Notification episode already delivered.')
 
-    def _notify(self, record, event, recipient, episode, period=0):
+    def _notify(self, record, event, recipient, episode, period=0, work=None):
         company = record.company_id
         if record._name == 'gt.transit.discrepancy':
             record._authorize()
@@ -26,6 +28,8 @@ class Notice(models.Model):
         else:
             self.env['gt.transit.engine']._authorize(company, record)
             self.env['gt.transit.engine']._lock(company)
+        if work:
+            self.env['gt.transit.engine']._authorize(company, work)
         if not recipient or not recipient.active or company not in recipient.company_ids or not recipient.has_group('gt_stock_transit_reconciliation.group_user'):
             self._recipient_warning(company)
             return False
@@ -46,8 +50,27 @@ class Notice(models.Model):
                 date_deadline=(record.investigation_due or fields.Date.today()) if record._name == 'gt.transit.discrepancy' else fields.Date.today())
         self.sudo().with_context({}).create({'company_id': company.id, 'identity': identity,
             'model_name': record._name, 'record_id': record.id, 'event': event,
-            'recipient_id': recipient.id, 'activity_id': activity.id, 'delivered_at': fields.Datetime.now()})
+            'recipient_id': recipient.id, 'activity_id': activity.id, 'delivered_at': fields.Datetime.now(),
+            'work_id': work.id if work else False})
         return True
+
+    def _close(self, record, event, work=None):
+        """Complete exact owned native alerts, preserving the delivery ledger."""
+        record.ensure_one()
+        company = record.company_id
+        self.env['gt.transit.engine']._authorize(company, record)
+        self.env['gt.transit.engine']._lock(company)
+        domain = [('company_id', '=', company.id), ('model_name', '=', record._name),
+            ('record_id', '=', record.id), ('event', '=', event), ('activity_id.active', '=', True),
+            ('activity_id.res_model', '=', record._name), ('activity_id.res_id', '=', record.id),
+            ('activity_id.transit_company_id', '=', company.id)]
+        if work:
+            self.env['gt.transit.engine']._authorize(company, work)
+            domain.append(('work_id', '=', work.id))
+        notices = self.sudo().search(domain, order='id', limit=100)
+        notices.activity_id.with_context(mail_activity_quick_update=True,
+            mail_notify_force_send=False).action_feedback(
+                feedback='Transit alert resolved or superseded by a recorded synchronization result.')
 
     def _recipient_warning(self, company):
         # Called only after the precise parent/company authorization in _notify.

@@ -355,6 +355,8 @@ class TestPhase4(TransitCase):
             self.jobs.with_user(self.user)._request(d)
         with self.assertRaises(AccessError):
             self.service.with_user(self.user)._cron_sync()
+        with self.assertRaises(AccessError):
+            self.service._cron_sync()
 
     def test_p4_configuration_validation(self):
         for values in [{'batch_size': 0}, {'batch_size': 101}, {'max_attempts': 11}, {'retry_minutes': -1},
@@ -393,6 +395,7 @@ class TestPhase4(TransitCase):
             self.assertEqual(cron.interval_type, unit)
             self.assertNotEqual(cron.user_id.id, 1)
             self.assertTrue(cron.user_id.has_group('gt_stock_transit_reconciliation.group_manager'))
+            self.env['gt.transit.automation'].with_user(cron.user_id).check_access('write')
 
     def test_p4_04_native_backorders(self):
         self.env['stock.quant']._update_available_quantity(self.product, self.wa.lot_stock_id, 100)
@@ -577,6 +580,31 @@ class TestPhase4(TransitCase):
         job = self.jobs._request(d.with_user(self.manager), 'recovery')
         self.assertTrue(job)
         self.assertEqual(job.state, 'pending')
+
+    def test_p4_resolved_route_alert_is_completed(self):
+        j = self.sync(self.route()[0])
+        self.assertTrue(j.activity_ids)
+        self.env['gt.transit.route.policy'].with_user(self.manager).create({'name': 'Configured after warning',
+            'company_id': self.a.id, 'source_warehouse_id': self.wa.id, 'destination_warehouse_id': self.w2.id,
+            'transit_location_id': self.company_transit.id, 'duration_hours': 48, 'warning_hours': 12})
+        j.action_refresh()
+        self.assertFalse(j.activity_ids)
+        delivered = self.env['gt.transit.notice'].search([('company_id', '=', self.a.id), ('record_id', '=', j.id),
+            ('event', '=', 'missing_route_configuration')])
+        self.assertTrue(delivered)
+        self.assertFalse(delivered.activity_id.active)
+
+    def test_p4_recovered_work_closes_failure_alert(self):
+        d, r = self.route()
+        job = self.request(d)
+        with patch.object(type(self.service.env['gt.transit.engine']), '_sync_moves', side_effect=ValidationError('controlled')):
+            self.process()
+        self.assertEqual(job.state, 'failed')
+        self.assertTrue(self.cfg.activity_ids)
+        job.action_retry()
+        self.process()
+        self.assertEqual(job.state, 'completed')
+        self.assertFalse(self.cfg.activity_ids)
 
     def test_p4_24_35_historical_unmatched_business_result(self):
         d = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)

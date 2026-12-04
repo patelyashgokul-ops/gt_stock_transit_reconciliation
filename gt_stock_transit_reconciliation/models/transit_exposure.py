@@ -219,6 +219,8 @@ class Engine(models.AbstractModel):
     def _calculate(self, journey, moves, dispatches, graph_anchors):
         result = super()._calculate(journey, moves, dispatches, graph_anchors)
         self.env['gt.transit.exposure']._refresh(journey)
+        if journey.deadline_status != 'no_policy' or not any(line.outstanding > 0 for line in journey.line_ids):
+            self.env['gt.transit.notice']._close(journey, 'missing_route_configuration')
         now = fields.Datetime.now()
         if journey.last_successful_refresh != now:
             journey.sudo().write({'last_successful_refresh': now})

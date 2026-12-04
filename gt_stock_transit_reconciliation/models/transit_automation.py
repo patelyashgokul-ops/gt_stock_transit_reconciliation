@@ -167,6 +167,9 @@ class Job(models.Model):
             if job.state not in ('pending', 'retry_scheduled', 'failed'):
                 raise UserError('Only waiting or failed work may be cancelled.')
             job.sudo().write({'state': 'cancelled'})
+            cfg = self.env['gt.transit.automation.config'].search([('company_id', '=', job.company_id.id)], limit=1)
+            if cfg:
+                self.env['gt.transit.notice']._close(cfg, 'synchronization_failure', work=job)
         return True
 
 
@@ -273,6 +276,7 @@ class Automation(models.AbstractModel):
                     job.sudo().write({'state': 'completed' if job.generation == generation else 'pending',
                         'completed_generation': generation, 'completed_at': fields.Datetime.now(),
                         'reconciliation_id': journeys[:1].id, 'outcome': outcome, 'error_summary': False})
+                    self.env['gt.transit.notice']._close(cfg, 'synchronization_failure', work=job)
                     cfg.sudo().write({'last_success_at': fields.Datetime.now()})
                     result = 'unmatched' if outcome == 'unmatched' else 'created' if any(j.id not in before for j in journeys) else 'updated' if any(before[j.id] != j.source_revision for j in journeys) else 'unchanged'
                     items = self.env['gt.transit.sync.run.item'].search([('job_id', '=', job.id), ('result', '=', False), ('generation', '<=', generation)])
@@ -296,7 +300,7 @@ class Automation(models.AbstractModel):
             if job.state == 'failed' and cfg.alert_enabled:
                 try:
                     with self.env.cr.savepoint():
-                        delivered = self.env['gt.transit.notice']._notify(cfg, 'synchronization_failure', cfg.reviewer_id, [job.id, job.attempts])
+                        delivered = self.env['gt.transit.notice']._notify(cfg, 'synchronization_failure', cfg.reviewer_id, [job.id, job.attempts], work=job)
                         if not delivered and not cfg.reviewer_id:
                             cfg.sudo().write({'operational_warning': 'Synchronization failed; configure an authorized review recipient.'})
                 except (OperationalError, IntegrityError):
@@ -334,7 +338,8 @@ class Automation(models.AbstractModel):
         return self._cron('reminders')
 
     def _cron(self, mode):
-        if not self.env.user.has_group(GROUP + 'manager'):
+        if (self.env.uid != self.env.ref('gt_stock_transit_reconciliation.user_transit_automation').id or
+                not self.env.user.active or not self.env.user.has_group(GROUP + 'manager')):
             raise AccessError('Authorized automation user required.')
         configurations = self.env['gt.transit.automation.config'].with_context(allowed_company_ids=self.env.user.company_ids.ids).search([
             ('company_id', 'in', self.env.user.company_ids.ids), ('enabled', '=', True)], order='company_id')
