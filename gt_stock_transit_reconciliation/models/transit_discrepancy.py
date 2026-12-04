@@ -12,7 +12,7 @@ class Case(models.Model):
     line_id = fields.Many2one('gt.transit.reconciliation.line', check_company=True, ondelete='restrict')
     discrepancy_type = fields.Selection([('shortage', 'Shortage'), ('excess_receipt', 'Excess Receipt'), ('damage', 'Damage'), ('missing_lot', 'Missing Lot'), ('unexpected_lot', 'Unexpected Lot'), ('missing_serial', 'Missing Serial'), ('unexpected_serial', 'Unexpected Serial'), ('overdue_transit', 'Overdue Transit'), ('missing_movement_linkage', 'Missing Movement Linkage'), ('ambiguous_movement_attribution', 'Ambiguous Movement Attribution'), ('owner_mismatch', 'Owner mismatch'), ('invalid_reversal', 'Invalid reversal'), ('inconsistent_source_quantity', 'Inconsistent source quantity'), ('other', 'Other')], required=True)
     reason_id = fields.Many2one('gt.transit.reason', check_company=True)
-    responsible_id = fields.Many2one('res.users', check_company=True)
+    responsible_id = fields.Many2one('res.users', check_company=True, index=True)
     reported_at = fields.Datetime(default=fields.Datetime.now, readonly=True)
     quantity = fields.Float()
     uom_id = fields.Many2one('uom.uom')
@@ -23,6 +23,6 @@ class Case(models.Model):
     reviewed_at = fields.Datetime(readonly=True)
     review_notes = fields.Text(readonly=True)
     submitted_revision = fields.Char(readonly=True)
-    status = fields.Selection([(x,x.title()) for x in ['open','investigating','pending_approval','resolved','rejected','reopened']], default='open', readonly=True, tracking=True)
+    status = fields.Selection([(x,x.title()) for x in ['open','investigating','pending_approval','resolved','rejected','reopened']], default='open', readonly=True, tracking=True, index=True)
     _reference_unique = models.Constraint('UNIQUE(company_id,name)', 'Case reference must be unique per company.')
 
