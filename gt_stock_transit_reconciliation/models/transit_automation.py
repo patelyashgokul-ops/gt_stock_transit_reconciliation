@@ -237,13 +237,19 @@ class Automation(models.AbstractModel):
                 with self.env.cr.savepoint():
                     if not job.move_id.exists():
                         raise ValidationError('Source no longer available.')
-                    before = self.env['gt.transit.reconciliation'].search_count([('company_id', '=', cfg.company_id.id)])
+                    graph = engine._graph(job.move_id, cfg.company_id)
+                    previous = self.env['gt.transit.reconciliation'].search([('company_id', '=', cfg.company_id.id),
+                        ('anchor_move_id', 'in', graph.ids)])
+                    before = {j.id: j.source_revision for j in previous}
                     journeys = engine._sync_moves(job.move_id)
                     outcome = 'unmatched' if any(j.physical_status == 'unmatched' for j in journeys) else 'warning' if any(j.sync_warning or j.aging_warning for j in journeys) else 'success'
                     job.sudo().write({'state': 'completed' if job.generation == generation else 'pending',
                         'completed_generation': generation, 'completed_at': fields.Datetime.now(),
                         'reconciliation_id': journeys[:1].id, 'outcome': outcome, 'error_summary': False})
                     cfg.sudo().write({'last_success_at': fields.Datetime.now()})
+                    result = 'unmatched' if outcome == 'unmatched' else 'created' if any(j.id not in before for j in journeys) else 'updated' if any(before[j.id] != j.source_revision for j in journeys) else 'unchanged'
+                    items = self.env['gt.transit.sync.run.item'].search([('job_id', '=', job.id), ('result', '=', False), ('generation', '<=', generation)])
+                    items.sudo().write({'result': result})
             except (OperationalError, IntegrityError):
                 # Odoo retries database conflicts at transaction boundaries. Never consume a stale RR snapshot.
                 raise

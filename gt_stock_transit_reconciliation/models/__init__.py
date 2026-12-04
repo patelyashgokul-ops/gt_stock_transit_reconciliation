@@ -13,3 +13,7 @@ from . import transit_evidence
 from . import transit_aging
 from . import transit_mail_security
 from . import transit_batch
+from . import transit_automation
+from . import transit_history
+from . import transit_exposure
+from . import transit_notifications

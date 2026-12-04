@@ -721,10 +721,15 @@ class Case(models.Model):
         policy = journey._select_policy()
         automatic = len(policy) == 1 and policy.auto_create_cases
         owner = policy.responsible_id if len(policy) == 1 else self.env['res.users']
+        configuration = self.env['gt.transit.automation.config'].search([('company_id', '=', journey.company_id.id)], limit=1)
+        if not owner and configuration:
+            owner = configuration.investigator_id
         if owner and (not owner.active or journey.company_id not in owner.company_ids or not owner.has_group(GROUP + 'user')):
             owner = self.env['res.users']
         for key, finding in detected.items():
             existing = cases.filtered(lambda c: c.finding_key == key)
+            if key == 'overdue:journey' and configuration and not configuration.overdue_enabled and not existing:
+                continue
             if existing or not automatic:
                 continue
             code = finding.code if finding else 'overdue_transit'
