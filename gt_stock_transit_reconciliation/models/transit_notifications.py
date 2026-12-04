@@ -64,7 +64,7 @@ class Notice(models.Model):
             event = 'review_reminder' if case.status == 'pending_approval' else 'unassigned_investigation' if not case.responsible_id else 'investigation_reminder'
             owner = cfg.reviewer_id if case.status == 'pending_approval' or not case.responsible_id else case.responsible_id
             age = (today - fields.Date.to_date(case.reminder_anchor_at or case.create_date)).days
-            if age < cfg.reminder_days:
+            if age < cfg.reminder_days and case.responsible_id:
                 continue
             period = age // cfg.reminder_days
             # Existing event activity is sufficient until a configured reminder period.

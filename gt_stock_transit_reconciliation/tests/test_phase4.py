@@ -533,6 +533,40 @@ class TestPhase4(TransitCase):
         self.assertNotIn('value', str(result))
         self.assertNotIn('cost', str(result))
 
+    def test_p4_preview_counts_unique_journeys(self):
+        other = self.env['product.product'].create({'name': 'P4 second picking product', 'is_storable': True})
+        first, receipt = self.route()
+        second, receipt2 = self.route(product=other)
+        picking = self.env['stock.picking'].create({'company_id': self.a.id, 'picking_type_id': self.wa.int_type_id.id,
+            'location_id': self.wa.lot_stock_id.id, 'location_dest_id': self.company_transit.id})
+        (first | second).write({'picking_id': picking.id})
+        wizard = self.wizard()
+        wizard.action_preview()
+        self.assertIn('Eligible: 2; existing: 0; potential new: 1;', wizard.preview)
+
+    def test_p4_small_unit_cost_precision(self):
+        self.product.with_company(self.a).standard_price = .00001
+        j = self.sync(self.route(dispatched=100000)[0])
+        current = j.exposure_ids.filtered('current')
+        self.assertAlmostEqual(current.unit_cost, .00001, places=10)
+        self.assertEqual(current.value, 1)
+
+    def test_p4_unassigned_initial_activity(self):
+        j = self.sync(self.route()[0])
+        case = self.env['gt.transit.discrepancy'].with_user(self.manager).create({'reconciliation_id': j.id,
+            'discrepancy_type': 'shortage', 'line_id': j.line_ids.id, 'quantity': 5,
+            'uom_id': self.product.uom_id.id, 'description': 'Unassigned report'})
+        self.assertFalse(case.responsible_id)
+        self.env['gt.transit.notice'].with_user(self.manager)._remind(self.cfg)
+        self.assertTrue(case.activity_ids.filtered(lambda a: a.user_id == self.manager))
+
+    def test_p4_zero_outstanding_ambiguous_is_incomplete(self):
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 2)
+        j = self.sync(receipt)
+        current = j.exposure_ids.filtered('current')
+        self.assertEqual(current.cost_status, 'uncertain')
+        self.assertEqual(self.financial.get_totals(self.a.ids)[0]['uncertain_count'], 1)
+
     def test_p4_24_35_historical_unmatched_business_result(self):
         d = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
         wizard = self.wizard(destination_warehouse_id=False)

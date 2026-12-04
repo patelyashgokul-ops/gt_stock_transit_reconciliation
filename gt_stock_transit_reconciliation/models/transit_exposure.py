@@ -25,9 +25,9 @@ class Exposure(models.Model):
     deadline_status = fields.Selection(related='reconciliation_id.deadline_status', store=True, index=True)
     aging_bucket = fields.Selection(related='reconciliation_id.aging_bucket', store=True, index=True)
     physical_status = fields.Selection(related='reconciliation_id.physical_status', store=True, index=True)
-    quantity = fields.Float(required=True, digits='Product Unit', aggregator=False)
-    unit_cost = fields.Float(digits='Product Price', aggregator=False)
-    value = fields.Monetary(currency_field='currency_id', aggregator=False)
+    quantity = fields.Float(string='Physically Outstanding Quantity', required=True, digits='Product Unit', aggregator=False)
+    unit_cost = fields.Float(string='Estimated Unit Cost', min_display_digits='Product Price', aggregator=False)
+    value = fields.Monetary(string='Estimated Outstanding Value', currency_field='currency_id', aggregator=False)
     raw_value = fields.Float(digits=(24, 8), aggregator=False)
     cost_basis = fields.Char(default='Current company product cost at calculation time', required=True)
     cost_status = fields.Selection([(k, v) for k, v in [
@@ -73,12 +73,12 @@ class Exposure(models.Model):
             cost = costs.get(line.product_id.id)
             qty = max(line.outstanding, 0)
             status, warning = 'known', ''
-            if not qty:
+            if line.ambiguous or line.invalid_source:
+                status, warning = 'uncertain', 'Physical attribution requires investigation.'
+            elif not qty:
                 status = 'not_applicable'
             elif line.owner_id:
                 status, warning = 'third_party', 'Owner stock: company product cost does not establish company risk.'
-            elif line.ambiguous or line.invalid_source:
-                status, warning = 'uncertain', 'Physical attribution requires investigation.'
             elif cost is None:
                 status, warning = 'unavailable', 'Company product cost unavailable.'
             elif not math.isfinite(cost) or cost < 0:
@@ -117,22 +117,21 @@ class Exposure(models.Model):
         for company in companies:
             self.env['gt.transit.engine']._authorize(company)
         self.check_access('read')
+        grouped = self.get_breakdown(company_ids)
         totals = []
         for company in companies:
-            rows = self.search([('company_id', '=', company.id), ('current', '=', True)])
-            for currency in rows.currency_id or company.currency_id:
-                selected = rows.filtered(lambda r: r.currency_id == currency)
-                known = selected.filtered(lambda r: r.cost_status == 'known')
-                # A conservative exact-journey subset; mixed overdue attribution is excluded.
-                overdue = known.filtered(lambda r: r.deadline_status == 'overdue' and r.reconciliation_id.aging_confidence == 'exact')
-                totals.append({'company_id': company.id, 'currency_id': currency.id,
-                    'known_value': currency.round(sum(known.mapped('raw_value'))),
-                    'known_overdue_value': currency.round(sum(overdue.mapped('raw_value'))),
-                    'missing_cost_count': len(selected.filtered(lambda r: r.quantity > 0 and r.cost_status in ('unavailable', 'invalid', 'zero_unverified'))),
-                    'uncertain_count': len(selected.filtered(lambda r: r.quantity > 0 and r.cost_status == 'uncertain')),
-                    'excluded_count': len(selected.filtered(lambda r: r.quantity > 0 and r.cost_status == 'third_party')),
-                    'oldest_checked_at': min(selected.mapped('checked_at'), default=False),
-                    'domain': [('company_id', '=', company.id), ('currency_id', '=', currency.id), ('current', '=', True)]})
+            rows = [row for row in grouped if row['company_id'] == company.id]
+            for currency_id in sorted({row['currency_id'] for row in rows} or {company.currency_id.id}):
+                selected = [row for row in rows if row['currency_id'] == currency_id]
+                timestamps = [row['oldest_checked_at'] for row in selected if row['oldest_checked_at']]
+                totals.append({'company_id': company.id, 'currency_id': currency_id,
+                    'known_value': sum(row['known_value'] for row in selected),
+                    'known_overdue_value': sum(row['known_overdue_value'] for row in selected),
+                    'missing_cost_count': sum(row['line_count'] for row in selected if row['cost_status'] in ('unavailable', 'invalid', 'zero_unverified')),
+                    'uncertain_count': sum(row['line_count'] for row in selected if row['cost_status'] == 'uncertain'),
+                    'excluded_count': sum(row['line_count'] for row in selected if row['cost_status'] == 'third_party'),
+                    'oldest_checked_at': min(timestamps, default=False),
+                    'domain': [('company_id', '=', company.id), ('currency_id', '=', currency_id), ('current', '=', True)]})
         return totals
 
     def action_verify_zero(self):

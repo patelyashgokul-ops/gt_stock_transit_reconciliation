@@ -46,19 +46,22 @@ class HistoricalWizard(models.TransientModel):
         filters = self._filters()
         run = self.env['gt.transit.sync.run']
         moves = self.env['stock.move'].search(run._domain(filters), order='id', limit=201)
-        candidates, existing, unmatched = 0, 0, 0
+        candidates, unmatched = 0, 0
+        existing_ids, new_anchors = set(), set()
         for move in moves[:200]:
             if not run._eligible(move, filters):
                 continue
             candidates += 1
             journey = run._existing(move)
-            existing += bool(journey)
+            existing_ids.update(journey.ids)
+            if not journey:
+                new_anchors.add(self.env['gt.transit.engine']._anchor(move))
             unmatched += not bool(self.env['gt.transit.engine']._route(move, self.env['gt.transit.engine']._graph(move, self.company_id))[1])
         label = 'Partial count: first 200 source records' if len(moves) > 200 else 'Exact eligible count at preview time'
         self.write({'preview_at': fields.Datetime.now(), 'preview':
             f'{self.company_id.display_name}\nDispatch completion: {self.date_from} to {self.date_to}\n'
             f'Route: {self.source_warehouse_id.display_name or "All"} → {self.destination_warehouse_id.display_name or "All"}\n'
-            f'{label}\nEligible: {candidates}; existing: {existing}; potential new: {candidates-existing}; potential unmatched: {unmatched}\n'
+            f'{label}\nEligible: {candidates}; existing: {len(existing_ids)}; potential new: {len(new_anchors)}; potential unmatched: {unmatched}\n'
             'Current reconciliation includes attributable receipts outside this range. No historical as-of reconstruction. '
             'Completed historical journeys do not receive obsolete overdue reminders. Revalidated at execution.'})
         return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
@@ -101,13 +104,17 @@ class HistoricalRun(models.Model):
     warning = fields.Text(default='Candidate count is partial until scanning completes. Uses current source facts, not historical as-of inventory. Automatic execution requires enabled company automation; managers may process registered work manually. No stock operations are created.')
 
     def _counts(self):
+        counts = {}
+        for run, result, count in self.env['gt.transit.sync.run.item']._read_group(
+                [('run_id', 'in', self.ids)], ['run_id', 'result'], ['__count']):
+            counts.setdefault(run.id, {})[result] = count
         for run in self:
-            items = run.item_ids
-            run.candidate_count = len(items)
-            run.processed_count = len(items.filtered(lambda i: i.result and i.result != 'failed'))
+            results = counts.get(run.id, {})
+            run.candidate_count = sum(results.values())
+            run.processed_count = sum(count for status, count in results.items() if status and status != 'failed')
             for key in ('created', 'updated', 'unchanged', 'unmatched', 'failed'):
-                run[key + '_count'] = len(items.filtered(lambda i: i.result == key))
-            run.remaining_count = len(items.filtered(lambda i: not i.result))
+                run[key + '_count'] = results.get(key, 0)
+            run.remaining_count = results.get(False, 0)
 
     def _domain(self, filters):
         company = self.env['res.company'].browse(filters['company_id'])
@@ -155,14 +162,16 @@ class HistoricalRun(models.Model):
             self.sudo().write({'cursor_id': moves[-1].id if moves else self.cursor_id,
                 'scan_complete': len(moves) < self.batch_size})
         # Completion is captured when the requested generation has actually succeeded.
-        for item in self.item_ids.filtered(lambda i: not i.result):
+        pending = self.env['gt.transit.sync.run.item'].search([('run_id', '=', self.id), ('result', '=', False)], limit=self.batch_size)
+        for item in pending:
             job = item.job_id
             if job.completed_generation >= item.generation:
                 item.sudo().write({'result': 'unmatched' if job.outcome == 'unmatched' else 'unchanged'})
             elif job.state in ('failed', 'cancelled'):
                 item.sudo().write({'result': 'failed'})
-        if self.scan_complete and not self.item_ids.filtered(lambda i: not i.result):
-            self.sudo().write({'state': 'failed' if self.item_ids.filtered(lambda i: i.result == 'failed') else 'completed',
+        if self.scan_complete and not self.env['gt.transit.sync.run.item'].search_count([('run_id', '=', self.id), ('result', '=', False)], limit=1):
+            failed = self.env['gt.transit.sync.run.item'].search_count([('run_id', '=', self.id), ('result', '=', 'failed')], limit=1)
+            self.sudo().write({'state': 'failed' if failed else 'completed',
                 'completed_at': fields.Datetime.now()})
 
     def _advance_company(self, cfg):
