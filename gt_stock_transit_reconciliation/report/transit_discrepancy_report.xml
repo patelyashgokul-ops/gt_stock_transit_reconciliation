@@ -13,7 +13,7 @@
     <p t-if="o.source_review_required or o.status == 'reopened'"><strong>Further review is required. Historical approvals below do not establish the current resolution.</strong></p>
     <p>Current physical status: <span t-field="o.reconciliation_id.physical_status"/> &#183; Remaining administrative scope: <span t-field="o.remaining_quantity"/></p>
     <h3>Investigation notes</h3><p t-field="o.description"/><p t-field="o.investigation_notes"/><p t-field="o.root_cause"/>
-    <h3>Current draft proposal</h3><p t-field="o.proposed_resolution"/><p t-field="o.resolution_type"/><p t-field="o.resolution_evidence"/>
+    <h3 t-if="o.status == 'reopened' or o.source_review_required">Retained draft fields requiring renewed review</h3><h3 t-else="">Current draft proposal</h3><p t-field="o.proposed_resolution"/><p t-field="o.resolution_type"/><p t-field="o.resolution_evidence"/>
     <h3>Historical submitted proposals and administrative decisions</h3><p>Approved quantities are administrative decisions; they never change physical stock. Validity identifies superseded conclusions. No signature is implied.</p>
     <div t-foreach="o.proposal_ids" t-as="proposal" style="page-break-inside:avoid; border-bottom:1px solid #ccc; margin-bottom:12px;">
         <p>Proposal #<span t-field="proposal.id"/> &#183; Revision <span t-field="proposal.revision"/> &#183; Submitted by <span t-field="proposal.submitted_by"/> at <span t-field="proposal.submitted_at"/></p>
