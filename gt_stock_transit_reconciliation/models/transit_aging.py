@@ -67,6 +67,7 @@ class Journey(models.Model):
     def _select_policy(self):
         self.ensure_one()
         return self.env['gt.transit.route.policy'].search([
+            ('active', '=', True),
             ('company_id', '=', self.company_id.id), ('source_warehouse_id', '=', self.source_warehouse_id.id),
             ('destination_warehouse_id', '=', self.destination_warehouse_id.id),
             ('transit_location_id', '=', self.transit_location_id.id)], limit=2)

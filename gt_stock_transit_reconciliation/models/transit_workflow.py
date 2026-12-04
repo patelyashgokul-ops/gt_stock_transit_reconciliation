@@ -519,7 +519,7 @@ class Case(models.Model):
     @api.model
     def _material_facts(self, journey, line=None):
         lines = line or journey.line_ids
-        relevant = journey.move_link_ids.filtered(lambda l: not line or l.line_id == line)
+        relevant = journey.move_link_ids.filtered(lambda l: l.active and (not line or l.line_id == line))
         return {'lines': [[l.id, l.product_id.id, l.lot_id.id, l.owner_id.id, l.gross_dispatched, l.gross_received,
                           l.dispatch_reversals, l.receipt_reversals, l.outstanding, l.excess, l.ambiguous] for l in lines.sorted('id')],
                 'links': [[l.id, l.move_id.id, l.move_line_id.id, l.normalized_quantity, l.contribution_type,

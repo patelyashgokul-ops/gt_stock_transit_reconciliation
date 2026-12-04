@@ -257,6 +257,11 @@ class Engine(models.AbstractModel):
         return documents
 
     def _sync_moves(self, seeds, journey=None):
+        # Archived allocations/policies are history, never current evidence.
+        # A caller's list-view active_test context cannot revive them.
+        self = self.with_context(active_test=True)
+        seeds = seeds.with_env(self.env)
+        journey = journey.with_env(self.env) if journey else None
         company = journey.company_id if journey else seeds.company_id
         company.ensure_one()
         self._authorize(company, seeds)

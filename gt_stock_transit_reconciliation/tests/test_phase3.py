@@ -85,6 +85,14 @@ class TestPhase3(TransitCase):
         with patch.object(type(journey), '_select_policy', return_value=self.policy | self.policy.copy({'active': False})):
             journey._refresh_aging()
         self.assertIn('Conflicting', journey.aging_warning)
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        self.env['stock.move'].create({'company_id': self.a.id, 'product_id': self.product.id,
+            'uom_id': self.product.uom_id.id, 'product_uom_qty': 10, 'location_id': self.company_transit.id,
+            'location_dest_id': self.w2.lot_stock_id.id, 'move_orig_ids': [(6, 0, dispatch.ids)]})._action_confirm(merge=False)
+        historical_context = self.env['gt.transit.engine'].with_user(self.manager).with_context(active_test=False)
+        current = historical_context._sync_moves(dispatch)
+        self.assertFalse(current.expected_arrival_at)
+        self.assertEqual(current.deadline_status, 'no_policy')
 
     def test_p3_07_08_actual_timestamp_snapshot(self):
         journey, dispatch, _ = self.route()
