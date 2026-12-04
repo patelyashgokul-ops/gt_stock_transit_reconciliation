@@ -1,8 +1,11 @@
 from odoo.exceptions import AccessError, ValidationError
 from .test_reconciliation_engine import TestReconciliationEngine
+from .common import TransitCase
 
 
-class TestManualMatching(TestReconciliationEngine):
+class TestManualMatching(TransitCase):
+    sync = TestReconciliationEngine.sync
+    pair = TestReconciliationEngine.pair
     # Reuse the Phase 1 fixtures and engine helpers, without inheriting tests.
     def unmatched(self, product=None, dispatch_lot=None, receipt_lot=None):
         d, r = self.pair(10 if not product else 1, 10 if not product else 1, product, dispatch_lot, receipt_lot)
@@ -87,7 +90,3 @@ class TestManualMatching(TestReconciliationEngine):
         self.assertTrue(manual.revocation_reason)
 
 
-# Inherit helpers only. Imported TestCase classes are not registered in this module.
-for _name in list(TestReconciliationEngine.__dict__):
-    if _name.startswith('test_'):
-        setattr(TestManualMatching, _name, None)

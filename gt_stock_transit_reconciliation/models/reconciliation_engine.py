@@ -190,6 +190,7 @@ class Engine(models.AbstractModel):
             self._lock(company)
             moves = self._graph(seeds, company)
             dispatches = moves.filtered(lambda m: self._boundary(m) == 'dispatch' and not m.origin_returned_move_id)
+            graph_anchors = sorted(set(self._anchor(m) for m in dispatches))
             if journey:
                 dispatches = dispatches.filtered(lambda m: self._anchor(m) == journey.identity_key)
             if not dispatches:
@@ -206,7 +207,7 @@ class Engine(models.AbstractModel):
                         'source_warehouse_id': source.id, 'destination_warehouse_id': dest.id,
                         'transit_location_id': transit.id, 'anchor_move_id': own[0].id})
                     document = document.with_env(self.env)
-                self._calculate(document, moves, own, anchors)
+                self._calculate(document, moves, own, graph_anchors)
                 documents |= document
             return documents
 
@@ -312,6 +313,13 @@ class Engine(models.AbstractModel):
         for c in contributions:
             ml = c[0]
             grouped[(ml.product_id.id, ml.lot_id.id, ml.owner_id.id)].append(c)
+        owner_sets = defaultdict(lambda: defaultdict(set))
+        for ml, kind, qty, method, link in contributions:
+            if kind in ('dispatch', 'receipt'):
+                owner_sets[(ml.product_id.id, ml.lot_id.id)][kind].add(ml.owner_id.id)
+        for identity, owners in owner_sets.items():
+            if owners['dispatch'] and owners['receipt'] and owners['dispatch'] != owners['receipt']:
+                finding('owner_mismatch', str(identity), 'difference', 'Actual dispatch and receipt owners differ; identities remain separate.')
         # Deactivate obsolete chain allocations; retain their source snapshots.
         journey.move_link_ids.filtered(lambda l: l.attribution_method == 'chain').sudo().write({'active': False})
         old_lines = {(l.product_id.id, l.lot_id.id, l.owner_id.id): l for l in journey.line_ids}

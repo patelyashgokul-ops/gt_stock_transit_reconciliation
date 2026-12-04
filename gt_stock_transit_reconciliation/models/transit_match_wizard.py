@@ -1,4 +1,5 @@
 import uuid
+import math
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
@@ -68,7 +69,7 @@ class MatchWizard(models.TransientModel):
             if revoke not in links or revoke.reconciliation_id != journey or revoke.attribution_method != 'manual':
                 raise ValidationError('Only an active manual decision on this source and journey can be revoked.')
         else:
-            if ml.product_id.uom_id.compare(self.quantity, 0) <= 0 or ml.product_id.uom_id.compare(self.quantity + allocated, capacity) > 0:
+            if not math.isfinite(self.quantity) or ml.product_id.uom_id.compare(self.quantity, 0) <= 0 or ml.product_id.uom_id.compare(self.quantity + allocated, capacity) > 0:
                 raise ValidationError('Allocation must be positive and within unallocated actual capacity.')
             if links.filtered(lambda l: l.reconciliation_id == journey):
                 raise ValidationError('This source is already allocated to this journey.')
@@ -81,8 +82,9 @@ class MatchWizard(models.TransientModel):
     def action_preview(self):
         revision, kind, capacity, allocated = self._facts()
         line = self.reconciliation_id.line_ids.filtered(lambda l: l.product_id == self.product_id and l.lot_id == self.lot_id and l.owner_id == self.owner_id)
-        dispatched = sum(line.mapped('net_dispatched')) + (self.quantity if kind == 'dispatch' else 0)
-        received = sum(line.mapped('net_received')) + (self.quantity if kind == 'receipt' else 0)
+        change = -self.revoke_link_id.normalized_quantity if self.revoke_link_id else self.quantity
+        dispatched = sum(line.mapped('net_dispatched')) + (change if kind == 'dispatch' else 0)
+        received = sum(line.mapped('net_received')) + (change if kind == 'receipt' else 0)
         self.sudo().write({'preview_revision': revision, 'preview':
             'Source capacity: %s; allocated: %s; available: %s.\nIdentity: product %s, lot/serial %s, owner %s.\nExpected net dispatch: %s; net receipt: %s; outstanding: %s; excess: %s.\nRevocation: %s.' %
             (capacity, allocated, capacity-allocated, self.product_id.display_name, self.lot_id.display_name,
