@@ -43,7 +43,7 @@ class Notice(models.Model):
             mail_notify_force_send=False, mail_activity_automation_skip=False).activity_schedule('mail.mail_activity_data_todo',
                 user_id=recipient.id, summary='Transit: ' + event.replace('_', ' ').title(),
                 note='Review current operational source facts and the recorded transit workflow.',
-                date_deadline=fields.Date.today())
+                date_deadline=(record.investigation_due or fields.Date.today()) if record._name == 'gt.transit.discrepancy' else fields.Date.today())
         self.sudo().with_context({}).create({'company_id': company.id, 'identity': identity,
             'model_name': record._name, 'record_id': record.id, 'event': event,
             'recipient_id': recipient.id, 'activity_id': activity.id, 'delivered_at': fields.Datetime.now()})
@@ -63,7 +63,7 @@ class Notice(models.Model):
         for case in cases:
             event = 'review_reminder' if case.status == 'pending_approval' else 'unassigned_investigation' if not case.responsible_id else 'investigation_reminder'
             owner = cfg.reviewer_id if case.status == 'pending_approval' or not case.responsible_id else case.responsible_id
-            age = (today - fields.Date.to_date(case.create_date)).days
+            age = (today - fields.Date.to_date(case.reminder_anchor_at or case.create_date)).days
             if age < cfg.reminder_days:
                 continue
             period = age // cfg.reminder_days
@@ -74,6 +74,7 @@ class Notice(models.Model):
 
 class Case(models.Model):
     _inherit = 'gt.transit.discrepancy'
+    reminder_anchor_at = fields.Datetime(readonly=True)
 
     def _activity(self, event, recipient, replace=True):
         self._authorize()
@@ -91,7 +92,10 @@ class Case(models.Model):
             return False
         if replace:
             self._close_activities()
-        return notice._notify(self, event, recipient, self.case_revision)
+        delivered = notice._notify(self, event, recipient, self.case_revision)
+        if delivered:
+            self._set({'reminder_anchor_at': fields.Datetime.now()})
+        return delivered
 
 
 class Configuration(models.Model):

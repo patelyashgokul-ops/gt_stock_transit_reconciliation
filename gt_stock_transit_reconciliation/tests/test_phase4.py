@@ -482,6 +482,7 @@ class TestPhase4(TransitCase):
         self.env.cr.execute('UPDATE gt_transit_discrepancy SET create_date=%s WHERE id=%s',
             [fields.Datetime.now() - timedelta(days=8), case.id])
         case.invalidate_recordset()
+        case._set({'reminder_anchor_at': fields.Datetime.now() - timedelta(days=8)})
         notices = self.env['gt.transit.notice'].with_user(self.manager)
         for i in range(2):
             self.cfg.sudo().write({'reminder_id': 0})
