@@ -93,7 +93,7 @@ export class TransitDashboard extends Component {
         return this.action.doAction({ type: "ir.actions.act_window", res_model: "gt.transit.reconciliation", res_id: id, views: [[false, "form"]] });
     }
     summary() { return this.action.doAction("gt_stock_transit_reconciliation.action_report_wizard"); }
-    syncHistory() { return this.action.doAction("gt_stock_transit_reconciliation.action_p4_jobs"); }
+    syncHistory() { return this.action.doAction("gt_stock_transit_reconciliation.action_p4_sync_job"); }
     date(value) { return value ? formatDateTime(deserializeDateTime(value)) : _t("Unavailable"); }
     money(value, currencyId) { return formatMonetary(value, { currencyId }); }
     label(value) { return (value || _t("Unknown")).replaceAll("_", " "); }

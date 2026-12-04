@@ -184,7 +184,7 @@ class Dashboard(models.AbstractModel):
         if manager:
             exposure = self.env['gt.transit.exposure']
             result['financial'] = exposure._dashboard_totals(clean['company_id'], domain)
-            result['synchronization'] = self.env['gt.transit.sync.job'].read_group([('company_id', '=', clean['company_id'])], ['state'], ['state'])
+            result['synchronization'] = [{'state': state, 'count': count} for state, count in self.env['gt.transit.sync.job']._read_group([('company_id', '=', clean['company_id'])], ['state'], ['__count'])]
         return result
 
     @api.model

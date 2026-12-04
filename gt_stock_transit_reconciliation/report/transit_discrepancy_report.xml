@@ -1,0 +1,19 @@
+<odoo><template id="case_report"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="company" t-value="o.company_id"/><t t-call="web.external_layout"><div class="page">
+    <h2>Stock Transit Discrepancy Investigation Report</h2><p><strong t-field="o.company_id"/> · <strong t-field="o.name"/> · Generated: <span t-esc="generated_at"/> UTC</p>
+    <p>Journey: <span t-field="o.reconciliation_id"/> · <span t-field="o.source_warehouse_id"/> → <span t-field="o.destination_warehouse_id"/></p>
+    <table class="table table-sm"><tbody><tr><th>Detection category</th><td t-field="o.discrepancy_type"/><th>Detected at</th><td t-field="o.reported_at"/></tr><tr><th>Current status</th><td t-field="o.status"/><th>Severity</th><td t-field="o.severity"/></tr><tr><th>Investigator</th><td t-field="o.responsible_id"/><th>Reason</th><td t-field="o.reason_id"/></tr><tr><th>Product</th><td t-field="o.product_id"/><th>Lot / serial</th><td t-field="o.lot_id"/></tr></tbody></table>
+    <h3>Current physical facts and investigation scope</h3><p>Original detected quantity: <span t-field="o.original_quantity"/> · Current affected quantity: <span t-field="o.quantity"/> · Actual outstanding: <span t-field="o.actual_outstanding"/> · UoM: <span t-field="o.uom_id"/></p>
+    <p t-if="o.source_review_required or o.status == 'reopened'"><strong>Further review is required. Historical approvals below do not establish the current resolution.</strong></p>
+    <p>Current physical status: <span t-field="o.reconciliation_id.physical_status"/> · Remaining administrative scope: <span t-field="o.remaining_quantity"/></p>
+    <h3>Investigation notes</h3><p t-field="o.description"/><p t-field="o.investigation_notes"/><p t-field="o.root_cause"/>
+    <h3>Current draft proposal</h3><p t-field="o.proposed_resolution"/><p t-field="o.resolution_type"/><p t-field="o.resolution_evidence"/>
+    <h3>Historical submitted proposals and administrative decisions</h3><p>Approved quantities are administrative decisions; they never change physical stock. Validity identifies superseded conclusions. No signature is implied.</p>
+    <div t-foreach="o.proposal_ids" t-as="proposal" style="page-break-inside:avoid; border-bottom:1px solid #ccc; margin-bottom:12px;">
+        <p>Proposal #<span t-field="proposal.id"/> · Revision <span t-field="proposal.revision"/> · Submitted by <span t-field="proposal.submitted_by"/> at <span t-field="proposal.submitted_at"/></p>
+        <p>Decision: <strong t-field="proposal.decision"/> · Validity: <strong t-field="proposal.validity"/> · Approved quantity: <span t-field="proposal.approved_quantity"/></p>
+        <p>Actual reviewer: <span t-field="proposal.reviewed_by"/> · Review timestamp: <span t-field="proposal.reviewed_at"/></p><p t-field="proposal.review_notes"/>
+        <p>Submitted snapshot: <span t-esc="proposal.snapshot"/></p>
+    </div>
+    <h3>Authorized evidence register</h3><p>Metadata only; file contents are not embedded.</p><table class="table table-sm"><thead><tr><th>Reference</th><th>Category</th><th>Description</th><th>Uploaded by / at</th><th>Active</th></tr></thead><tbody><tr t-foreach="o.evidence_ids" t-as="evidence"><td t-field="evidence.attachment_id.name"/><td t-field="evidence.category"/><td t-field="evidence.description"/><td><span t-field="evidence.uploaded_by"/> / <span t-field="evidence.uploaded_at"/></td><td t-field="evidence.active"/></tr></tbody></table>
+    <h3>Related standard stock documents</h3><p t-esc="', '.join(o.stock_move_ids.mapped('display_name'))"/>
+</div></t></t></t></template></odoo>

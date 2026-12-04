@@ -1,0 +1,16 @@
+<odoo>
+<record id="action_dashboard" model="ir.actions.client"><field name="name">Transit Control Center</field><field name="tag">gt_transit_dashboard</field></record>
+<menuitem id="menu_dashboard" name="Dashboard" parent="menu_transit" action="action_dashboard" sequence="1" groups="group_user"/>
+<menuitem id="menu_reporting" name="Reporting" parent="menu_transit" sequence="60" groups="group_user"/>
+<menuitem id="menu_administration" name="Administration" parent="menu_transit" sequence="80" groups="group_manager"/>
+<record id="menu_journeys" model="ir.ui.menu"><field name="sequence">10</field></record>
+<record id="menu_cases" model="ir.ui.menu"><field name="sequence">50</field></record>
+<record id="menu_configuration" model="ir.ui.menu"><field name="sequence">90</field></record>
+<record id="menu_p4_automation_config" model="ir.ui.menu"><field name="parent_id" ref="menu_configuration"/><field name="name">Automation Settings</field></record>
+<record id="menu_p4_sync_job" model="ir.ui.menu"><field name="parent_id" ref="menu_administration"/></record>
+<record id="menu_p4_sync_execution" model="ir.ui.menu"><field name="parent_id" ref="menu_administration"/></record>
+<record id="menu_p4_sync_run" model="ir.ui.menu"><field name="parent_id" ref="menu_administration"/></record>
+<record id="menu_p4_failed" model="ir.ui.menu"><field name="parent_id" ref="menu_administration"/></record>
+<record id="menu_p4_historical" model="ir.ui.menu"><field name="parent_id" ref="menu_administration"/></record>
+<record id="menu_p4_exposure" model="ir.ui.menu"><field name="parent_id" ref="menu_reporting"/></record>
+</odoo>

@@ -2,7 +2,7 @@
 {'name': 'Stock Transit Reconciliation',
  'author': 'Golok Technology',
  'category': 'Inventory/Inventory',
- 'version': '20.0.4.0.0',
+ 'version': '20.0.5.0.0',
  'price': 129.0,
  'currency': 'USD',
  'license': 'OPL-1',
@@ -23,4 +23,13 @@
           'views/transit_menu.xml',
           'views/transit_engine_views.xml', 'views/transit_phase3_views.xml',
           'security/automation_security.xml', 'data/automation_cron.xml',
-          'views/transit_automation_views.xml']}
+          'views/transit_automation_views.xml',
+          'views/transit_dashboard_views.xml', 'views/transit_reporting_views.xml',
+          'views/transit_report_wizard_views.xml', 'report/report_actions.xml',
+          'report/transit_reconciliation_report.xml', 'report/transit_discrepancy_report.xml',
+          'report/transit_summary_report.xml'],
+ 'assets': {'web.assets_backend': [
+     'gt_stock_transit_reconciliation/static/src/dashboard/transit_dashboard.js',
+     'gt_stock_transit_reconciliation/static/src/dashboard/transit_dashboard.xml',
+     'gt_stock_transit_reconciliation/static/src/dashboard/transit_dashboard.scss'],
+     'web.assets_unit_tests': ['gt_stock_transit_reconciliation/static/src/tests/dashboard_tests.js']}}
