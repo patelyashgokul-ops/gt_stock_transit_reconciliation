@@ -1,0 +1,75 @@
+<odoo>
+  <record id="view_match_wizard" model="ir.ui.view">
+    <field name="name">gt.transit.match.wizard.form</field>
+    <field name="model">gt.transit.match.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Review Movement Attribution">
+        <group>
+          <field name="reconciliation_id"/>
+          <field name="move_line_id"/>
+          <field name="product_id"/><field name="lot_id"/><field name="owner_id"/>
+          <field name="uom_id"/><field name="actual_quantity"/>
+          <field name="quantity"/><field name="justification"/>
+          <field name="revoke_link_id"/>
+          <field name="preview_revision" invisible="1"/><field name="preview"/>
+        </group>
+        <footer>
+          <button name="action_preview" type="object" string="Preview Allocation"/>
+          <button name="action_confirm" type="object" string="Confirm Reviewed Allocation" class="btn-primary" invisible="not preview_revision"/>
+          <button special="cancel" string="Cancel"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+  <record id="view_engine_reconciliation" model="ir.ui.view">
+    <field name="name">gt.transit.reconciliation.engine</field>
+    <field name="model">gt.transit.reconciliation</field>
+    <field name="inherit_id" ref="view_reconciliation_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//sheet" position="before">
+        <header>
+          <button name="action_refresh" type="object" string="Refresh Reconciliation" groups="gt_stock_transit_reconciliation.group_manager"/>
+          <button name="action_manual_match" type="object" string="Manual Matching" groups="gt_stock_transit_reconciliation.group_manager"/>
+          <button name="action_review_unmatched" type="object" string="Review Unmatched Movements" groups="gt_stock_transit_reconciliation.group_manager"/>
+        </header>
+      </xpath>
+      <xpath expr="//sheet/group" position="before">
+        <div class="oe_button_box" name="button_box">
+          <button name="action_dispatch_pickings" type="object" string="Dispatch Pickings" class="oe_stat_button" icon="fa-truck"/>
+          <button name="action_receipt_pickings" type="object" string="Receipt Pickings" class="oe_stat_button" icon="fa-check"/>
+        </div>
+      </xpath>
+      <xpath expr="//notebook" position="inside">
+        <page string="Engine findings"><field name="finding_ids"><list create="false" edit="false" delete="false"><field name="code"/><field name="severity"/><field name="detail"/><field name="source_revision"/></list></field></page>
+      </xpath>
+    </field>
+  </record>
+  <record id="view_engine_picking" model="ir.ui.view">
+    <field name="name">stock.picking.transit.reconciliation</field>
+    <field name="model">stock.picking</field>
+    <field name="inherit_id" ref="stock.view_picking_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button name="action_transit_synchronize" type="object" string="Synchronize Transfer" groups="gt_stock_transit_reconciliation.group_manager" invisible="state not in ('done', 'cancel')"/>
+      </xpath>
+    </field>
+  </record>
+  <record id="view_engine_search" model="ir.ui.view">
+    <field name="name">gt.transit.reconciliation.engine.search</field>
+    <field name="model">gt.transit.reconciliation</field>
+    <field name="inherit_id" ref="view_reconciliation_search"/>
+    <field name="arch" type="xml">
+      <xpath expr="//search" position="inside">
+        <filter name="in_transit" string="In Transit" domain="[('physical_status','=','in_transit')]"/>
+        <filter name="partial" string="Partially Received" domain="[('physical_status','=','partially_received')]"/>
+        <filter name="matched" string="Matched" domain="[('physical_status','=','matched')]"/>
+        <filter name="differences" string="Differences Detected" domain="[('physical_status','=','difference_detected')]"/>
+        <filter name="unmatched" string="Unmatched Transfers" domain="[('physical_status','=','unmatched')]"/>
+      </xpath>
+    </field>
+  </record>
+  <record id="view_finding_list" model="ir.ui.view">
+    <field name="name">gt.transit.finding.list</field><field name="model">gt.transit.finding</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="reconciliation_id"/><field name="company_id"/><field name="code"/><field name="severity"/><field name="detail"/></list></field>
+  </record>
+</odoo>

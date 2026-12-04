@@ -32,15 +32,16 @@ class Line(models.Model):
         for r in self:
             r.net_dispatched = r.gross_dispatched - r.dispatch_reversals
             r.net_received = r.gross_received - r.receipt_reversals
-            r.outstanding = max(r.net_dispatched-r.net_received, 0)
-            r.excess = max(r.net_received-r.net_dispatched, 0)
+            difference = r.uom_id.round(r.net_dispatched-r.net_received) if r.uom_id else 0
+            r.outstanding = max(difference, 0)
+            r.excess = max(-difference, 0)
 
     @api.constrains('product_id','lot_id','uom_id','gross_dispatched','gross_received','dispatch_reversals','receipt_reversals','matching_status','ambiguous')
     def _validate_identity(self):
         for r in self:
             if r.uom_id != r.product_id.uom_id or (r.lot_id and r.lot_id.product_id != r.product_id):
                 raise ValidationError('Use product reference UoM and matching lot identity.')
-            if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals,r.net_dispatched,r.net_received) < 0:
+            if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals) < 0 or (not r.ambiguous and min(r.net_dispatched,r.net_received) < 0):
                 raise ValidationError('Inconsistent source quantities require review.')
 
             if r.matching_status == 'matched' and (r.ambiguous or (r.product_id.tracking != 'none' and not r.lot_id) or r.product_id.uom_id.compare(r.net_dispatched,r.net_received)):

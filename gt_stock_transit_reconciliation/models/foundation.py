@@ -28,7 +28,7 @@ class RouteValidation(models.AbstractModel):
     @api.constrains('company_id', 'source_warehouse_id', 'destination_warehouse_id', 'transit_location_id')
     def _validate_route(self):
         for r in self:
-            if r.source_warehouse_id == r.destination_warehouse_id:
+            if r.source_warehouse_id and r.source_warehouse_id == r.destination_warehouse_id:
                 raise ValidationError('Warehouses must differ.')
             if any(w.company_id != r.company_id for w in r.source_warehouse_id | r.destination_warehouse_id):
                 raise ValidationError('Warehouses must belong to the journey company.')
