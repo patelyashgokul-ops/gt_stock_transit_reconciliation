@@ -378,7 +378,7 @@ class Case(models.Model):
                 raise UserError('A current pending proposal is required.')
             if proposal.submitted_by == self.env.user:
                 raise AccessError('A different authorized manager must review this proposal.')
-            if not approve and not (notes or '').strip():
+            if not approve and len((notes or '').strip()) < 10:
                 raise ValidationError('A meaningful rejection reason is required.')
             if proposal.revision != self.case_revision or proposal.snapshot != self._snapshot():
                 raise UserError('The proposal, reason, evidence or source facts changed; withdraw and renew the review.')
@@ -428,7 +428,9 @@ class Case(models.Model):
         return True
 
     def _close_activities(self):
-        self.activity_ids.filtered(lambda a: a.summary and a.summary.startswith('Transit:')).with_context(mail_activity_quick_update=True).unlink()
+        self.activity_ids.filtered(lambda a: a.summary and a.summary.startswith('Transit:')).with_context(
+            mail_activity_quick_update=True, mail_notify_force_send=False).action_feedback(
+                feedback='Completed or superseded by a recorded transit workflow event.')
 
     def _activity(self, event, recipient, replace=True):
         try:
