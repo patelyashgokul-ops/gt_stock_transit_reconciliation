@@ -1,0 +1,10 @@
+id,name,model_id,group_id/id,operation,domain
+access_reconciliation_user,reconciliation,gt.transit.reconciliation,group_user,r,
+access_reconciliation_line_user,reconciliation_line,gt.transit.reconciliation.line,group_user,r,
+access_move_link_user,move_link,gt.transit.move.link,group_user,r,
+access_discrepancy_user,discrepancy,gt.transit.discrepancy,group_user,cru,
+access_reason_user,reason,gt.transit.reason,group_user,r,
+access_reason_manager,reason,gt.transit.reason,group_manager,cru,
+access_route_policy_user,route_policy,gt.transit.route.policy,group_user,r,
+access_route_policy_manager,route_policy,gt.transit.route.policy,group_manager,cru,
+access_audit_user,audit,gt.transit.audit,group_user,r,

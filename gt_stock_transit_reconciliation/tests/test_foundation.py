@@ -6,7 +6,7 @@ class TestFoundation(TransitCase):
         for name in ['reconciliation','reconciliation.line','move.link','discrepancy','reason','route.policy','audit']:
             model='gt.transit.'+name
             self.assertIn(model,self.env.registry)
-            self.assertTrue(self.env['ir.model.access'].search_count([('model_id.model','=',model)]))
+            self.assertTrue(self.env['ir.access'].search_count([('model_id.model','=',model)]))
 
     def test_invalid_routes(self):
         for change in [dict(destination_warehouse_id=self.wa.id),dict(transit_location_id=self.wa.lot_stock_id.id)]:
