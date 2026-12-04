@@ -105,6 +105,7 @@ class MatchWizard(models.TransientModel):
             engine._lock(journey.company_id)
             graph = engine._graph(journey.anchor_move_id | journey.move_link_ids.move_id | self.move_line_id.move_id, journey.company_id)
             engine._lock_sources(graph)
+            self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [journey.id])
             revision, kind, capacity, allocated = self._facts()
             if not self.preview_revision or revision != self.preview_revision:
                 raise ValidationError('Matching preview is stale; generate and review a fresh preview.')

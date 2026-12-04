@@ -190,3 +190,21 @@ class TestEngineEdgeCases(TransitCase):
         self.assertIn('manual_conflict', journey.finding_ids.mapped('code'))
         self.assertEqual(manual.lot_id, lots[0])
         self.assertEqual(manual.review_reference, wizard.justification)
+
+    def test_changed_uom_ancestry_changes_revision_and_withholds_source(self):
+        dispatch, receipt = self.pair()
+        journey = self.sync(dispatch)
+        revision = journey.source_revision
+        unrelated = self.env['uom.uom'].create({'name': 'Incompatible edge root'})
+        equivalent = self.env['uom.uom'].create({'name': 'Edge alternate unit',
+            'relative_uom_id': self.product.uom_id.id, 'relative_factor': 1})
+        dispatch.move_line_ids.uom_id = equivalent
+        journey.with_user(self.manager).action_refresh()
+        self.assertEqual(journey.physical_status, 'matched')
+        revision = journey.source_revision
+        # Equal factors do not make distinct UoM ancestry compatible.
+        equivalent.relative_uom_id = unrelated
+        journey.with_user(self.manager).action_refresh()
+        self.assertNotEqual(journey.source_revision, revision)
+        self.assertEqual(journey.physical_status, 'unmatched')
+        self.assertIn('invalid_uom_or_quantity', journey.finding_ids.mapped('code'))

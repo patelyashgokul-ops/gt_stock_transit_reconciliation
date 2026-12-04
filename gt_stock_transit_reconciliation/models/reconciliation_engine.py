@@ -172,7 +172,16 @@ class Engine(models.AbstractModel):
                   l.company_id.id, l.lot_id.company_id.id, l.owner_id.company_id.id,
                   l.location_id.id, l.location_dest_id.id, l.location_id.parent_path,
                   l.location_dest_id.parent_path, l.date) for l in m.move_line_ids.sorted('id')]))
-        return result
+        units = moves.uom_id | moves.product_id.uom_id | moves.move_line_ids.uom_id
+        seen = self.env['uom.uom']
+        frontier = units
+        while frontier:
+            seen |= frontier
+            if len(seen) > self._graph_limit * 4:
+                raise ValidationError('UoM ancestry exceeds the safe traversal limit.')
+            frontier = frontier.relative_uom_id - seen
+        return {'schema': 2, 'moves': result, 'uoms': [
+            (u.id, u.relative_uom_id.id, u.factor) for u in seen.sorted('id')]}
 
     def _uom_valid(self, source, reference):
         def root(unit):
@@ -185,7 +194,8 @@ class Engine(models.AbstractModel):
             return unit.id
         # Odoo 20 conversion accepts arbitrary factors. Require proven UoM
         # lineage ourselves rather than accepting e.g. kilograms as units.
-        return root(source) == root(reference)
+        source_root = root(source)
+        return bool(source_root) and source_root == root(reference)
 
     def _quantity(self, ml):
         if not self._uom_valid(ml.uom_id, ml.product_id.uom_id):
@@ -286,17 +296,13 @@ class Engine(models.AbstractModel):
                         resolved['destination_warehouse_id'] = dest.id
                     if resolved:
                         document.sudo().write(resolved)
-                if not document.source_warehouse_id or not document.destination_warehouse_id:
-                    source, dest, transit = self._route(own[0], moves)
-                    document.sudo().write({
-                        'source_warehouse_id': document.source_warehouse_id.id or source.id,
-                        'destination_warehouse_id': document.destination_warehouse_id.id or dest.id})
                 policy = self.env['gt.transit.route.policy'].search([('company_id', '=', company.id),
                     ('source_warehouse_id', '=', document.source_warehouse_id.id),
                     ('destination_warehouse_id', '=', document.destination_warehouse_id.id),
                     ('transit_location_id', '=', document.transit_location_id.id)], limit=1)
                 if document.route_policy_id != policy:
                     document.sudo().write({'route_policy_id': policy.id})
+                self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [document.id])
                 self._calculate(document, moves, own, graph_anchors)
                 documents |= document
             return documents
