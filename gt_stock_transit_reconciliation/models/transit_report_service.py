@@ -67,7 +67,7 @@ class ReportWizard(models.TransientModel):
     product_id = fields.Many2one('product.product', check_company=True)
     date_from = fields.Date(help='UTC completed dispatch date, inclusive. Current facts include all attributable receipts.')
     date_to = fields.Date(help='UTC completed dispatch date, inclusive. This is not an historical as-of report.')
-    physical_status = fields.Selection(related=False, selection=lambda s: s.env['gt.transit.reconciliation']._fields['physical_status']._description_selection(s.env))
+    physical_status = fields.Selection(selection=lambda s: s.env['gt.transit.reconciliation']._fields['physical_status']._description_selection(s.env))
     deadline_status = fields.Selection(selection=lambda s: s.env['gt.transit.reconciliation']._fields['deadline_status']._description_selection(s.env))
     case_status = fields.Selection(selection=lambda s: s.env['gt.transit.discrepancy']._fields['status']._description_selection(s.env))
     include_financial = fields.Boolean(groups=GROUP + 'group_manager')

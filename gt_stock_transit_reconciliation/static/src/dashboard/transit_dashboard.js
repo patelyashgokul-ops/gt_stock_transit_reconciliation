@@ -1,6 +1,7 @@
 import { Component, onWillStart, onWillDestroy, proxy, useProps } from "@odoo/owl";
 import { registry } from "@web/core/registry";
-import { useService } from "@web/core/utils/hooks";
+import { useService, useBus } from "@web/core/utils/hooks";
+import { userBus, user } from "@web/core/user";
 import { standardActionServiceProps } from "@web/webclient/actions/action_plugin";
 import { _t } from "@web/core/l10n/translation";
 import { formatDateTime, deserializeDateTime } from "@web/core/l10n/dates";
@@ -38,6 +39,7 @@ export class TransitDashboard extends Component {
         this.statusSelects = [["physical_status", _t("Physical status"), "physical"],
             ["deadline_status", _t("Deadline status"), "deadlines"], ["case_status", _t("Case status"), "cases"]];
         onWillStart(() => this.initialize());
+        useBus(userBus, "ACTIVE_COMPANIES_CHANGED", () => this.initialize(user.activeCompany.id));
         onWillDestroy(() => { this.sequence++; });
     }
     async initialize(companyId) {
