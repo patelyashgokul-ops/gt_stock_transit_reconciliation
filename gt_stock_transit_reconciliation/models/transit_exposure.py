@@ -164,6 +164,16 @@ class Exposure(models.Model):
         rows = self._get_breakdown([company_id], journey_domain=journey_domain)
         return self._totals_from_rows(company_id, rows)
 
+    def _missing_snapshot_coverage(self, journey_domain):
+        """Legacy/unprocessed lines are unavailable estimates, never proven zero."""
+        self.check_access('read')
+        rows = self.env['gt.transit.reconciliation.line']._read_group([
+            ('reconciliation_id', 'any', journey_domain), ('dashboard_active', '=', True),
+            ('exposure_snapshot_ids', 'not any', [('current', '=', True)])],
+            ['reconciliation_id', 'source_warehouse_id', 'destination_warehouse_id'], ['__count'])
+        return [{'journey_id': journey.id, 'source_id': source.id, 'destination_id': destination.id, 'count': count}
+                for journey, source, destination, count in rows]
+
     def _totals_from_rows(self, company_id, rows):
         company = self.env['res.company'].browse(company_id)
         result = []

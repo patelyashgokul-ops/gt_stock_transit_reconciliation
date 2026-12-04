@@ -18,6 +18,7 @@ class Line(models.Model):
     deadline_status = fields.Selection(related='reconciliation_id.deadline_status', store=True, index=True)
     aging_bucket = fields.Selection(related='reconciliation_id.aging_bucket', store=True, index=True)
     responsible_id = fields.Many2one(related='reconciliation_id.responsible_id', store=True)
+    exposure_snapshot_ids = fields.One2many('gt.transit.exposure', 'line_id', groups=GROUP + 'group_manager')
 
     @api.depends('gross_dispatched', 'dispatch_reversals', 'gross_received', 'receipt_reversals', 'ambiguous', 'invalid_source', 'uom_id')
     def _compute_dashboard_active(self):
@@ -208,17 +209,26 @@ class Dashboard(models.AbstractModel):
             'aging_population': kpis['active']}
         if manager:
             exposure = self.env['gt.transit.exposure']
+            coverage = exposure._missing_snapshot_coverage(domain)
+            result['financial_coverage'] = {'missing_snapshot_lines': sum(row['count'] for row in coverage)}
+            missing_by_journey = {row['journey_id']: row['count'] for row in coverage}
+            missing_by_route = {}
+            for row in coverage:
+                route_key = (row['source_id'], row['destination_id'])
+                missing_by_route[route_key] = missing_by_route.get(route_key, 0) + row['count']
             result['financial'] = exposure._dashboard_totals(clean['company_id'], domain)
             route_exposure = {}
             for row in exposure._get_breakdown([clean['company_id']], ['source_warehouse_id', 'destination_warehouse_id'], journey_domain=domain):
                 route_exposure.setdefault((row['source_warehouse_id'], row['destination_warehouse_id']), []).append(row)
             for route in result['routes']:
                 route['financial'] = exposure._totals_from_rows(clean['company_id'], route_exposure.get((route['source_id'], route['destination_id']), []))
+                route['missing_exposure_snapshots'] = missing_by_route.get((route['source_id'], route['destination_id']), 0)
             attention_exposure = {}
             for row in exposure._get_breakdown([clean['company_id']], ['reconciliation_id'], journey_domain=domain + [('id', 'in', attention.ids)]):
                 attention_exposure.setdefault(row['reconciliation_id'], []).append(row)
             for row in result['attention']:
                 row['financial'] = exposure._totals_from_rows(clean['company_id'], attention_exposure.get(row['id'], []))
+                row['missing_exposure_snapshots'] = missing_by_journey.get(row['id'], 0)
             result['synchronization'] = [{'state': state, 'count': count} for state, count in self.env['gt.transit.sync.job']._read_group([('company_id', '=', clean['company_id'])], ['state'], ['__count'])]
         return result
 

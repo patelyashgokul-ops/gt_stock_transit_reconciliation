@@ -169,6 +169,18 @@ class TestDashboard(TransitCase):
         self.assertEqual(result['financial'][0]['missing_cost_count'], 1)
         self.assertEqual(result['kpis']['active'], 1)
 
+    def test_p5_31_missing_legacy_snapshot_warns_without_fabricated_value(self):
+        journey, _, _ = self.sync_route()
+        journey.exposure_ids.filtered('current').sudo().write({'current': False})
+        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        self.assertEqual(result['financial_coverage']['missing_snapshot_lines'], 1)
+        self.assertEqual(result['financial'][0]['known_value'], 0)
+        self.assertEqual(result['kpis']['active'], 1)
+        self.assertEqual(result['routes'][0]['missing_exposure_snapshots'], 1)
+        normal = self.normal_dashboard.get_dashboard({'product_id': self.product.id})
+        self.assertNotIn('financial_coverage', normal)
+        self.assertNotIn('exposure_snapshot_ids', self.env['gt.transit.reconciliation.line'].with_user(self.user).fields_get())
+
     def test_p5_34_35_36_no_financial_bypass(self):
         self.sync_route()
         result = self.normal_dashboard.get_dashboard({'product_id': self.product.id})

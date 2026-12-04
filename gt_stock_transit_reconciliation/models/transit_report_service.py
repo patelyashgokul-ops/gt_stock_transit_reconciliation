@@ -34,10 +34,12 @@ class ReportService(models.AbstractModel):
         if requested and not manager:
             raise AccessError(_('Financial reporting requires reconciliation manager access.'))
         financial = {}
+        financial_coverage = {}
         if model == 'gt.transit.reconciliation':
             if self.env['gt.transit.reconciliation.line'].search_count([('reconciliation_id', 'in', docs.ids)]) > 2000 or self.env['gt.transit.move.link'].search_count([('reconciliation_id', 'in', docs.ids), ('active', '=', True)]) > 2000:
                 raise ValidationError(_('Print fewer documents: a statement supports at most 2,000 product lines.'))
             if manager and requested:
+                financial_coverage = {row['journey_id']: row['count'] for row in self.env['gt.transit.exposure']._missing_snapshot_coverage([('id', 'in', docs.ids)])}
                 for doc in docs:
                     financial[doc.id] = self.env['gt.transit.exposure']._dashboard_totals(doc.company_id.id, [('id', '=', doc.id)])
         else:
@@ -47,7 +49,8 @@ class ReportService(models.AbstractModel):
             docs.evidence_ids.attachment_id.check_access('read')
             docs.proposal_ids.check_access('read')
         return {'docs': docs, 'doc_ids': docs.ids, 'doc_model': model, 'generated_at': fields.Datetime.now(),
-                'financial': financial, 'include_financial': bool(manager and requested), 'format_money': self._format_money}
+                'financial': financial, 'financial_coverage': financial_coverage,
+                'include_financial': bool(manager and requested), 'format_money': self._format_money}
 
 
 class Statement(models.AbstractModel):
