@@ -152,6 +152,12 @@ class Engine(models.AbstractModel):
         seen.move_line_ids.check_access('read')
         return seen.sorted('id')
 
+    def _lock_sources(self, moves):
+        if moves:
+            self.env.cr.execute('SELECT id FROM stock_move WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(sorted(moves.ids))])
+        if moves.move_line_ids:
+            self.env.cr.execute('SELECT id FROM stock_move_line WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(sorted(moves.move_line_ids.ids))])
+
     def _snapshot(self, moves):
         result = []
         for m in moves:
@@ -239,6 +245,7 @@ class Engine(models.AbstractModel):
         with self.env.cr.savepoint():
             self._lock(company)
             moves = self._graph(seeds, company)
+            self._lock_sources(moves)
             dispatches = moves.filtered(lambda m: self._boundary(m) == 'dispatch' and not m.origin_returned_move_id)
             graph_anchors = sorted(set(self._anchor(m) for m in dispatches))
             receipt_anchor = journey and journey.identity_key.startswith('receipt:')
