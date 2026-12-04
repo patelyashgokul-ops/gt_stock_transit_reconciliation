@@ -171,6 +171,11 @@ class Case(models.Model):
             'matching_link_id', 'review_explanation'}
         if set(vals) - allowed:
             raise AccessError('Use the dedicated workflow actions for assignment, identity and review changes.')
+        if set(vals) == {'review_explanation'}:
+            for case in self:
+                case._authorize(manager=True)
+                case._lock_workflow()
+            return super().write(vals)
         for case in self.sorted('id'):
             case._authorize(investigator=True)
             case._lock_workflow()
@@ -433,7 +438,13 @@ class Case(models.Model):
             journey.sudo().write({'workflow_source_digest': source_digest})
         cases = self.search([('reconciliation_id', '=', journey.id)])
         qualifying = journey.finding_ids.filtered(lambda f: f.active and f.severity in ('difference', 'uncertain'))
-        detected = {f.key: f for f in qualifying}
+        detected = {}
+        for finding in qualifying:
+            if finding.code == 'cancelled_receipt_shortage':
+                for line in journey.line_ids.filtered(lambda l: l.outstanding > 0):
+                    detected[finding.key + ':' + str((line.product_id.id, line.lot_id.id, line.owner_id.id))] = finding
+            else:
+                detected[finding.key] = finding
         if journey.deadline_status in ('overdue', 'possibly_overdue'):
             detected['overdue:journey'] = None
         policy = journey._select_policy()
