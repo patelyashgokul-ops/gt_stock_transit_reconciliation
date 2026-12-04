@@ -24,3 +24,19 @@ test("failed requests clear prior data and permit retry", async () => {
     expect(Boolean(dashboard.state.error)).toBe(true);
     expect(dashboard.state.loading).toBe(false);
 });
+
+test("switching company clears the previous data before options arrive", async () => {
+    let resolveOptions;
+    const options = new Promise((resolve) => { resolveOptions = resolve; });
+    const dashboard = { sequence: 0, state: { filters: { company_id: 1, product_id: 9 }, data: { company_id: 1 } },
+        orm: { call: (_model, method) => method === "get_options" ? options : Promise.resolve({ company_id: 2 }) } };
+    dashboard.load = () => TransitDashboard.prototype.load.call(dashboard);
+    const pending = TransitDashboard.prototype.initialize.call(dashboard, 2);
+    expect(dashboard.state.data).toBe(null);
+    expect(dashboard.state.options).toBe(null);
+    expect(dashboard.state.loading).toBe(true);
+    resolveOptions({ company_id: 2 });
+    await pending;
+    expect(dashboard.state.filters).toEqual({ company_id: 2 });
+    expect(dashboard.state.data.company_id).toBe(2);
+});
