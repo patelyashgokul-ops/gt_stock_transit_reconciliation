@@ -1,4 +1,5 @@
 import time
+import logging
 from odoo import Command
 from odoo.exceptions import AccessError
 from .common import TransitCase
@@ -18,12 +19,15 @@ class TestNativeWorkflows(TransitCase):
             'location_id':self.w2.lot_stock_id.id,'qty_to_order':12,'trigger':'manual'})
         order.action_replenish()
         chain = self.env['stock.move'].search([('product_id','=',self.product.id),('state','not in',['done','cancel'])])
-        self.assertEqual(len(chain),6)
+        self.assertGreaterEqual(len(chain),2)
         for _ in range(6):
+            chain = self.env['stock.move'].search([('product_id','=',self.product.id)])
             ready = chain.filtered(lambda m:m.state == 'assigned')
             self.assertEqual(len(ready),1)
             ready.picked = True
             ready._action_done()
+        chain = self.env['stock.move'].search([('product_id','=',self.product.id)])
+        self.assertEqual(len(chain),6)
         self.assertEqual(set(chain.mapped('state')),{'done'})
         j = self.sync(chain[0])
         self.assertEqual(j.physical_status,'matched')
@@ -33,12 +37,17 @@ class TestNativeWorkflows(TransitCase):
         self.assertEqual(self.env['stock.quant']._get_available_quantity(self.product,self.w2.lot_stock_id),12)
 
     def test_p2_24_actual_pack_uom(self):
-        d,r = self.pair(12,12)
-        # Controlled equivalent representation: stock facts and quants are unchanged.
-        # Native creation uses the same move-line UoM API; source history can also
-        # legitimately use different packaging representations on the two legs.
-        d.move_line_ids.write({'uom_id':self.pack_uom.id,'quantity':2})
-        d.uom_id = self.pack_uom
+        d = self.env['stock.move'].create({'company_id':self.a.id,'product_id':self.product.id,
+            'uom_id':self.pack_uom.id,'product_uom_qty':2,'location_id':self.wa.lot_stock_id.id,
+            'location_dest_id':self.company_transit.id})
+        d._action_confirm()
+        self.env['stock.move.line'].create({'move_id':d.id,'company_id':self.a.id,
+            'product_id':self.product.id,'uom_id':self.pack_uom.id,'quantity':2,
+            'location_id':self.wa.lot_stock_id.id,'location_dest_id':self.company_transit.id})
+        d.picked = True
+        d._action_done()
+        r = self.completed_move(self.product,self.company_transit,self.w2.lot_stock_id,12)
+        r.move_orig_ids = d
         j = self.sync(d)
         self.assertEqual(j.line_ids.net_dispatched,12)
         self.assertEqual(j.physical_status,'matched')
@@ -47,11 +56,12 @@ class TestNativeWorkflows(TransitCase):
         lot = self.env['stock.lot'].create({'name':'DUPLICATE','product_id':self.serial_product.id,'company_id':self.a.id})
         d,r = self.pair(1,1,self.serial_product,lot,lot)
         # This unusual duplicate source anomaly cannot pass normal serial validation.
+        self.env.flush_all()
         self.env.cr.execute('UPDATE stock_move_line SET quantity=2 WHERE move_id=%s',[d.id])
         self.env.cr.execute('UPDATE stock_move SET quantity=2 WHERE id=%s',[d.id])
-        self.env.invalidate_all()
+        self.env.invalidate_all(flush=False)
         j = self.sync(d)
-        self.assertEqual(j.physical_status,'difference_detected')
+        self.assertEqual(j.physical_status,'difference_detected',j.sync_warning)
         self.assertIn('duplicate_serial',j.finding_ids.mapped('code'))
 
     def test_p2_56_owner_identity(self):
@@ -84,7 +94,7 @@ class TestNativeWorkflows(TransitCase):
         elapsed = time.perf_counter()-start
         self.assertEqual(j.physical_status,'matched')
         self.assertEqual(len(j.move_link_ids),51)
-        self._logger.info('P2 measurement: 51 completed boundary moves synchronized in %.6f seconds',elapsed)
+        logging.getLogger(__name__).info('P2 measurement: 51 completed boundary moves synchronized in %.6f seconds',elapsed)
         start = time.perf_counter()
         j.action_refresh()
-        self._logger.info('P2 measurement: no-op refresh of 51 moves in %.6f seconds',time.perf_counter()-start)
+        logging.getLogger(__name__).info('P2 measurement: no-op refresh of 51 moves in %.6f seconds',time.perf_counter()-start)

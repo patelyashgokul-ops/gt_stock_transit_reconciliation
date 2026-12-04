@@ -6,6 +6,7 @@ Company serialization rows are deliberately separate from stock source records.
 import hashlib
 import json
 import math
+from datetime import timedelta
 from collections import defaultdict
 
 from odoo import api, fields, models
@@ -132,14 +133,17 @@ class Engine(models.AbstractModel):
     def _snapshot(self, moves):
         result = []
         for m in moves:
-            result.append((m.id, m.state, m.product_id.id, m.quantity, m.product_uom_qty,
+            result.append((m.id, m.company_id.id, m.state, m.product_id.id, m.quantity, m.product_uom_qty,
                 m.uom_id.id, m.uom_id.factor, m.product_id.uom_id.id, m.product_id.tracking,
                 m.location_id.id, m.location_dest_id.id, m.location_id.parent_path,
-                m.location_dest_id.parent_path, m.date, sorted(m.move_orig_ids.ids),
+                m.location_dest_id.parent_path, m.location_id.usage, m.location_dest_id.usage,
+                m.location_id.company_id.id, m.location_dest_id.company_id.id, m.date, sorted(m.move_orig_ids.ids),
                 sorted(m.move_dest_ids.ids), m.origin_returned_move_id.id,
                 m.picking_id.id, m.picking_id.backorder_id.id, m.picking_id.state,
                 [(l.id, l.quantity, l.uom_id.id, l.uom_id.factor, l.lot_id.id, l.owner_id.id,
-                  l.location_id.id, l.location_dest_id.id, l.date) for l in m.move_line_ids.sorted('id')]))
+                  l.company_id.id, l.lot_id.company_id.id, l.owner_id.company_id.id,
+                  l.location_id.id, l.location_dest_id.id, l.location_id.parent_path,
+                  l.location_dest_id.parent_path, l.date) for l in m.move_line_ids.sorted('id')]))
         return result
 
     def _uom_valid(self, source, reference):
@@ -202,10 +206,14 @@ class Engine(models.AbstractModel):
                 document = journey or self.env['gt.transit.reconciliation'].search([('company_id', '=', company.id), ('identity_key', '=', anchor)])
                 if not document:
                     source, dest, transit = self._route(own[0], moves)
+                    policy = self.env['gt.transit.route.policy'].search([('company_id', '=', company.id),
+                        ('source_warehouse_id', '=', source.id), ('destination_warehouse_id', '=', dest.id),
+                        ('transit_location_id', '=', transit.id)], limit=1)
                     document = self.env['gt.transit.reconciliation'].sudo().create({
                         'identity_key': anchor, 'company_id': company.id,
                         'source_warehouse_id': source.id, 'destination_warehouse_id': dest.id,
-                        'transit_location_id': transit.id, 'anchor_move_id': own[0].id})
+                        'transit_location_id': transit.id, 'anchor_move_id': own[0].id,
+                        'route_policy_id': policy.id, 'responsible_id': policy.responsible_id.id})
                     document = document.with_env(self.env)
                 self._calculate(document, moves, own, graph_anchors)
                 documents |= document
@@ -220,6 +228,9 @@ class Engine(models.AbstractModel):
         revision = digest([self._snapshot(moves),
             [(l.id, l.move_line_id.id, l.normalized_quantity, l.review_reference) for l in manual],
             journey.source_warehouse_id.id, journey.destination_warehouse_id.id, journey.transit_location_id.id,
+            journey.source_warehouse_id.view_location_id.id, journey.destination_warehouse_id.view_location_id.id,
+            [(w.id, w.view_location_id.id) for w in self.env['stock.warehouse'].search([('company_id', '=', journey.company_id.id)])],
+            journey.route_policy_id.id, journey.route_policy_id.duration_hours, journey.route_policy_id.responsible_id.id,
             self.env['decimal.precision'].precision_get('Product Unit')])
         if revision == journey.source_revision:
             return
@@ -318,7 +329,7 @@ class Engine(models.AbstractModel):
             if kind in ('dispatch', 'receipt'):
                 owner_sets[(ml.product_id.id, ml.lot_id.id)][kind].add(ml.owner_id.id)
         for identity, owners in owner_sets.items():
-            if owners['dispatch'] and owners['receipt'] and owners['dispatch'] != owners['receipt']:
+            if owners['dispatch'] and owners['receipt'] - owners['dispatch']:
                 finding('owner_mismatch', str(identity), 'difference', 'Actual dispatch and receipt owners differ; identities remain separate.')
         # Deactivate obsolete chain allocations; retain their source snapshots.
         journey.move_link_ids.filtered(lambda l: l.attribution_method == 'chain').sudo().write({'active': False})
@@ -359,7 +370,7 @@ class Engine(models.AbstractModel):
                 if bool(product.tracking):
                     code = ('missing_' if delta > 0 else 'unexpected_') + product.tracking
                     # Missing tracked stock alone can still be normally in transit.
-                    severity = 'difference' if totals['receipt'] or delta < 0 else 'pending'
+                    severity = 'difference' if delta < 0 else 'pending'
                 finding(code, str(key), severity, 'Identity %s: net dispatched %s, net received %s.' % (key, nd, nr))
             has_dispatch |= bool(totals['dispatch'])
             has_receipt |= bool(totals['receipt'])
@@ -377,7 +388,7 @@ class Engine(models.AbstractModel):
         uncertain = any(f['severity'] == 'uncertain' for f in warnings.values())
         difference |= any(f['severity'] == 'difference' for f in warnings.values())
         status = ('unmatched' if uncertain else 'difference_detected' if difference else
-            'partially_received' if has_receipt and outstanding else 'in_transit' if has_dispatch and not has_receipt else
+            'partially_received' if has_receipt and outstanding else 'in_transit' if has_dispatch and not has_receipt and outstanding else
             'matched' if has_dispatch else 'cancelled_before_dispatch' if all(m.state == 'cancel' for m in dispatches) else 'pending_dispatch')
         for line in journey.line_ids:
             line.sudo().write({'ambiguous': uncertain or line.net_dispatched < 0 or line.net_received < 0,
@@ -389,11 +400,14 @@ class Engine(models.AbstractModel):
             by_key[key].write(vals) if key in by_key else self.env['gt.transit.finding'].sudo().create(dict(vals, key=key, reconciliation_id=journey.id))
         findings.filtered(lambda f: f.key not in warnings and f.active).write({'active': False})
         prior = journey.source_revision
+        first_dispatch = min((m.date for m in dispatches if m.state == 'done'), default=False)
         journey.sudo().write({'physical_status': status, 'source_revision': revision,
             'last_sync_at': fields.Datetime.now(), 'sync_warning': '\n'.join(f['detail'] for f in warnings.values()),
             'dispatch_picking_ids': [(6, 0, dispatches.picking_id.ids)],
             'receipt_picking_ids': [(6, 0, moves.filtered(lambda m: accepted.get(m.id) == 'receipt').picking_id.ids)],
-            'first_dispatch_at': min((m.date for m in dispatches if m.state == 'done'), default=False),
+            'first_dispatch_at': first_dispatch,
+            'expected_arrival_at': first_dispatch + timedelta(hours=journey.route_policy_id.duration_hours) if first_dispatch and journey.route_policy_id else False,
+            'responsible_id': journey.route_policy_id.responsible_id.id or journey.responsible_id.id,
             'last_receipt_at': max((m.date for m in moves if m.state == 'done' and accepted.get(m.id) == 'receipt'), default=False)})
         self.env['gt.transit.audit']._record_event(journey, 'synchronized', 'Source facts recalculated atomically.',
             prior, json.dumps(self._snapshot(moves), default=str))

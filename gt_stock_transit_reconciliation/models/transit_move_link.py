@@ -31,7 +31,7 @@ class Link(models.Model):
     revocation_reason = fields.Text()
     _allocation_unique = models.Constraint('UNIQUE(allocation_key, company_id)', 'Duplicate allocation identity.')
 
-    @api.constrains('move_id','move_line_id','line_id','normalized_quantity','source_uom_id')
+    @api.constrains('move_id','move_line_id','line_id','normalized_quantity','source_uom_id','active')
     def _validate_source(self):
         for r in self:
             if not r.active:
