@@ -4,6 +4,8 @@ class TransitCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        # Test identities never send signup/reset messages to external mail systems.
+        cls.env = cls.env(context=dict(cls.env.context, no_reset_password=True, mail_notify_force_send=False))
         if getattr(cls, 'isolated_company', False):
             cls.a = cls.env['res.company'].create({'name': 'Isolated transit test company'})
             cls.env = cls.a.with_context(allowed_company_ids=cls.a.ids).with_company(cls.a).env

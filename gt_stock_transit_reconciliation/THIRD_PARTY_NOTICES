@@ -1,0 +1,15 @@
+Stock Transit Reconciliation — Golok Technology
+
+This addon imports Odoo Community framework APIs and uses Odoo-provided web/OWL
+services. The declared stock and mail dependencies are licensed LGPL-3 in the
+verified Odoo Community source. Those dependencies and their licenses remain
+part of the Odoo installation and are not copied into this addon archive.
+
+Python standard-library modules and psycopg2 supplied by the normal Odoo runtime
+are imported; their distributions are not bundled. No additional Python library,
+JavaScript package, font, remote service or third-party promotional artwork is
+distributed with this addon. Native application screenshots, when included, use
+synthetic demonstration records and show the standard Odoo interface.
+
+The original custom addon code is distributed under the OPL-1 license in LICENSE.
+Copyright (c) 2026 Golok Technology. Support: patelyash.gokul@gmail.com.
