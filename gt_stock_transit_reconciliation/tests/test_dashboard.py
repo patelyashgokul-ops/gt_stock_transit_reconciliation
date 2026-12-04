@@ -4,11 +4,13 @@ from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from .common import TransitCase
 from .test_phase4 import TestPhase4
+from .test_phase3 import TestPhase3
 
 
 class TestDashboard(TransitCase):
     isolated_company = True
     route = TestPhase4.route
+    evidence = TestPhase3.evidence
 
     @classmethod
     def setUpClass(cls):
@@ -88,6 +90,55 @@ class TestDashboard(TransitCase):
         result = self.dashboard.get_dashboard({'product_id': self.product.id})
         self.assertEqual(result['routes'][0]['active'], 1)
         self.assertIsNone(result['routes'][0]['on_time_rate'])
+
+    def test_p5_15_16_24_30_overdue_and_completion(self):
+        self.env['gt.transit.route.policy'].with_user(self.manager).create({'name': '48 hours', 'company_id': self.a.id,
+            'source_warehouse_id': self.wa.id, 'destination_warehouse_id': self.w2.id, 'transit_location_id': self.company_transit.id,
+            'duration_hours': 48, 'warning_hours': 12, 'responsible_id': self.user.id, 'auto_create_cases': True})
+        journey, d, r = self.sync_route(received=60)
+        d.date = fields.Datetime.now() - timedelta(days=5)
+        # Commitments deliberately preserve captured policy; reference time is advanced by the aging service.
+        journey.with_user(self.manager)._refresh_aging(fields.Datetime.now() + timedelta(days=6))
+        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        self.assertEqual(result['kpis']['overdue'], 1)
+        self.assertEqual(result['kpis']['possibly_overdue'], 0)
+        self.assertEqual(result['financial'][0]['known_overdue_value'], 800)
+        self.assertEqual(result['financial'][0]['known_value'], 800)
+        completed, _, _ = self.sync_route(received=100)
+        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        self.assertEqual(result['routes'][0]['on_time'], 1)
+        self.assertEqual(result['routes'][0]['on_time_rate'], 100)
+
+    def test_p5_17_26_32_50_51_case_proposals_and_reopening(self):
+        journey, d, r = self.sync_route()
+        case = self.env['gt.transit.discrepancy'].with_user(self.manager).create({'reconciliation_id': journey.id,
+            'line_id': journey.line_ids.id, 'discrepancy_type': 'shortage', 'quantity': 30,
+            'uom_id': self.product.uom_id.id, 'responsible_id': self.user.id, 'description': 'Synthetic shortage investigation'})
+        self.reason = self.env['gt.transit.reason'].with_user(self.manager).create({'name': 'Evidence review', 'code': 'P5_REVIEW', 'evidence_required': True})
+        case = TestPhase3.prepare(self, case, quantity=30)
+        case.action_submit_resolution()
+        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        self.assertEqual(result['kpis']['pending'], 1)
+        self.assertEqual(sum(c['count'] for c in result['categories']), 1)
+        case.with_user(self.manager).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        self.assertEqual(self.dashboard.get_dashboard({'product_id': self.product.id})['financial'][0]['known_value'], 600)
+        case.with_user(self.manager).review_explanation = 'A further physical investigation is necessary.'
+        case.with_user(self.manager).action_reopen_case()
+        html, kind = self.env['ir.actions.report'].with_user(self.user)._render_qweb_html('gt_stock_transit_reconciliation.action_case_report', case.ids)
+        self.assertIn(b'Historical submitted proposals', html)
+        self.assertIn(b'Further review is required', html)
+        self.assertIn(b'superseded', html)
+
+    def test_p5_37_38_snapshot_freshness_not_healthy_before_sync(self):
+        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        self.assertTrue(result['stale'])
+        self.assertEqual(result['health']['state'], 'no_sync')
+
+    def test_p5_47_quantity_aggregators_disabled(self):
+        for model, names in [('gt.transit.reconciliation.line', ['gross_dispatched', 'gross_received']),
+                             ('gt.transit.discrepancy', ['quantity', 'original_quantity', 'approved_quantity'])]:
+            for name in names:
+                self.assertFalse(self.env[model]._fields[name].aggregator)
 
     def test_p5_31_missing_cost(self):
         self.product.with_company(self.a).standard_price = 0
