@@ -99,7 +99,8 @@ class Exposure(models.Model):
             signature = digest(vals)
             previous = old.get(line.id)
             if previous and previous.signature == signature:
-                previous.sudo().write({'checked_at': now})
+                if previous.checked_at != now:
+                    previous.sudo().write({'checked_at': now})
                 continue
             if previous:
                 previous.sudo().write({'current': False})
@@ -219,5 +220,7 @@ class Engine(models.AbstractModel):
     def _calculate(self, journey, moves, dispatches, graph_anchors):
         result = super()._calculate(journey, moves, dispatches, graph_anchors)
         self.env['gt.transit.exposure']._refresh(journey)
-        journey.sudo().write({'last_successful_refresh': fields.Datetime.now()})
+        now = fields.Datetime.now()
+        if journey.last_successful_refresh != now:
+            journey.sudo().write({'last_successful_refresh': now})
         return result

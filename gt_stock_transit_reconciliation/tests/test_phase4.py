@@ -94,8 +94,10 @@ class TestPhase4(TransitCase):
         with self.assertRaises(Abort), self.env.cr.savepoint():
             d, r = self.route()
             self.request(d)
+            self.process()
             raise Abort()
         self.assertEqual(self.jobs.search_count([]), before)
+        self.assertFalse(self.env['gt.transit.reconciliation'].search([('anchor_move_id', '=', d.id)]))
 
     def test_p4_09_dedup_generations(self):
         d, r = self.route()
@@ -333,6 +335,7 @@ class TestPhase4(TransitCase):
         rows = j.exposure_ids.with_user(self.user)
         for operation in [lambda: rows.read(['unit_cost']), lambda: rows.export_data(['value']),
             lambda: rows.search_count([('value', '>', 0)]), lambda: rows.get_totals(self.a.ids),
+            lambda: rows.get_breakdown(self.a.ids, ['product_id']),
             lambda: j.with_user(self.user).read(['exposure_ids']),
             lambda: j.with_user(self.user).search_count([('exposure_ids.value', '>', 0)])]:
             with self.assertRaises(AccessError):
@@ -347,6 +350,8 @@ class TestPhase4(TransitCase):
             self.cfg.with_user(self.user).action_process()
         with self.assertRaises(AccessError):
             self.jobs.with_user(self.user)._request(d)
+        with self.assertRaises(AccessError):
+            self.service.with_user(self.user)._cron_sync()
 
     def test_p4_configuration_validation(self):
         for values in [{'batch_size': 0}, {'batch_size': 101}, {'max_attempts': 11}, {'retry_minutes': -1},
@@ -527,6 +532,23 @@ class TestPhase4(TransitCase):
         self.assertNotIn('value', str(result))
         self.assertNotIn('cost', str(result))
 
+    def test_p4_24_35_historical_unmatched_business_result(self):
+        d = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        wizard = self.wizard(destination_warehouse_id=False)
+        wizard.action_execute()
+        self.process()
+        job = self.jobs.search([('source_id', '=', d.id)])
+        self.assertEqual(job.state, 'completed')
+        self.assertEqual(job.outcome, 'unmatched')
+        self.assertEqual(job.reconciliation_id.physical_status, 'unmatched')
+
+    def test_p4_27_historical_completed_no_obsolete_activities(self):
+        d, r = self.route(received=100)
+        self.wizard().action_execute()
+        before = self.env['mail.activity'].search_count([])
+        self.process()
+        self.assertEqual(self.env['mail.activity'].search_count([]), before)
+
 
 class TestPhase4Approval(TransitCase):
     route = TestPhase3.route
@@ -570,6 +592,9 @@ class TestPhase4Approval(TransitCase):
 
     def test_p4_65_damage_not_added_to_exposure(self):
         j, d, r = self.route(quantity=100, received=100)
-        self.case(journey=j, kind='damage', quantity=5)
+        self.env['gt.transit.discrepancy'].with_user(self.manager).create({'reconciliation_id': j.id,
+            'line_id': j.line_ids.id, 'discrepancy_type': 'damage', 'quantity': 5,
+            'uom_id': self.product.uom_id.id, 'responsible_id': self.user.id,
+            'damage_location': 'destination', 'discovery_date': fields.Date.today(), 'description': 'Five damaged received units.'})
         j.action_refresh()
         self.assertEqual(j.exposure_ids.filtered('current').value, 0)

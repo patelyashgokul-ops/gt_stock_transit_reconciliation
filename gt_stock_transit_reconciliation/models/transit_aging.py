@@ -210,7 +210,9 @@ class Journey(models.Model):
                 if late_groups else elapsed(expected, completed_at or reference) if expected else 0,
             'aging_confidence': confidence, 'aging_bucket': bucket(age if times else None, confidence != 'exact'),
             'expected_arrival_at': expected, 'deadline_status': status}
-        self.sudo().write(vals)
+        changed = {name: value for name, value in vals.items() if self[name] != value}
+        if changed:
+            self.sudo().write(changed)
         return vals
 
     def action_refresh_aging(self):

@@ -27,10 +27,12 @@ class Notice(models.Model):
             self.env['gt.transit.engine']._authorize(company, record)
             self.env['gt.transit.engine']._lock(company)
         if not recipient or not recipient.active or company not in recipient.company_ids or not recipient.has_group('gt_stock_transit_reconciliation.group_user'):
+            self._recipient_warning(company)
             return False
         try:
             record.with_user(recipient).with_context(allowed_company_ids=[company.id]).check_access('read')
         except AccessError:
+            self._recipient_warning(company)
             return False
         identity = digest([company.id, record._name, record.id, event, episode, recipient.id, period])
         if self.sudo().search_count([('company_id', '=', company.id), ('identity', '=', identity)], limit=1):
@@ -46,6 +48,11 @@ class Notice(models.Model):
             'model_name': record._name, 'record_id': record.id, 'event': event,
             'recipient_id': recipient.id, 'activity_id': activity.id, 'delivered_at': fields.Datetime.now()})
         return True
+
+    def _recipient_warning(self, company):
+        # Called only after the precise parent/company authorization in _notify.
+        cfg = self.env['gt.transit.automation.config'].sudo().search([('company_id', '=', company.id)], limit=1)
+        cfg.write({'operational_warning': 'Activity recipient unavailable; configure a currently authorized responsible user.'})
 
     def _remind(self, cfg):
         cfg._authorize()
@@ -90,3 +97,7 @@ class Case(models.Model):
 class Configuration(models.Model):
     _name = 'gt.transit.automation.config'
     _inherit = ['gt.transit.automation.config', 'mail.thread', 'mail.activity.mixin']
+
+    def _notify_get_recipients(self, message, **kwargs):
+        from .transit_mail_security import current_recipients
+        return current_recipients(self, super()._notify_get_recipients(message, **kwargs))

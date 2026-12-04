@@ -258,6 +258,8 @@ class Automation(models.AbstractModel):
                             if not self.env['gt.transit.notice']._notify(journey, 'missing_route_configuration', cfg.reviewer_id, 'missing_policy', period) and not cfg.reviewer_id:
                                 cfg.sudo().write({'operational_warning': 'Missing route policy; configure an authorized review recipient.'})
                     outcome = 'unmatched' if any(j.physical_status == 'unmatched' for j in journeys) else 'warning' if any(j.sync_warning or j.aging_warning for j in journeys) else 'success'
+                    if outcome == 'success' and any(e.current and e.cost_status not in ('known', 'zero_verified', 'not_applicable') for j in journeys for e in j.exposure_ids):
+                        outcome = 'warning'
                     job.sudo().write({'state': 'completed' if job.generation == generation else 'pending',
                         'completed_generation': generation, 'completed_at': fields.Datetime.now(),
                         'reconciliation_id': journeys[:1].id, 'outcome': outcome, 'error_summary': False})
