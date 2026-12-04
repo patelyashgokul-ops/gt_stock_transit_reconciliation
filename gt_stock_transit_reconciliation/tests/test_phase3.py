@@ -422,6 +422,9 @@ class TestPhase3(TransitCase):
         second = self.prepare(self.case(journey), 5)
         with self.assertRaises(ValidationError):
             second.action_submit_resolution()
+        relabelled = self.prepare(self.case(journey, kind='other', quantity=5), 5)
+        with self.assertRaises(ValidationError):
+            relabelled.action_submit_resolution()
 
     def test_p3_resolution_eligibility_cannot_claim_unrelated_receipt(self):
         case = self.prepare(resolution='received_later')

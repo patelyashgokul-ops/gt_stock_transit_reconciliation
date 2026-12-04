@@ -316,10 +316,14 @@ class Case(models.Model):
             if self.product_id.tracking == 'serial' and quantity != int(quantity):
                 raise ValidationError('Serial quantities must be integral.')
             # Prevent claims against the same identity through multiple manual cases.
+            # Physical-difference allocations share a capacity even when two
+            # reporters chose different discrepancy labels. Damage is a separate
+            # condition and never consumes physical shortage/receipt capacity.
             others = self.search([('reconciliation_id', '=', self.reconciliation_id.id), ('line_id', '=', self.line_id.id),
-                                  ('discrepancy_type', '=', self.discrepancy_type), ('id', '!=', self.id)])
+                                  ('discrepancy_type', '=' if self.discrepancy_type == 'damage' else '!=', 'damage'),
+                                  ('id', '!=', self.id)])
             if self.uom_id.compare(sum(others.mapped('approved_quantity')) + self.approved_quantity + quantity,
-                                   max(self.original_quantity, self.quantity)) > 0:
+                                   max(self.original_quantity, self.quantity, self.line_id.outstanding, self.line_id.excess)) > 0:
                 raise ValidationError('Affected units have already been administratively allocated in another case.')
         elif quantity:
             raise ValidationError('Nonquantity findings cannot allocate units.')
