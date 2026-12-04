@@ -185,7 +185,7 @@ class HistoricalRun(models.Model):
                 run.sudo().write({'state': 'failed', 'warning': type(exc).__name__ + ': historical scan requires manager correction.'})
 
     def action_continue(self):
-        for run in self:
+        for run in self.sorted(lambda r: (r.company_id.id, r.id)):
             run._advance()
         return True
 

@@ -75,13 +75,13 @@ class Configuration(models.Model):
         raise AccessError('Disable automation instead of deleting its recovery checkpoints.')
 
     def action_discover(self):
-        for cfg in self:
+        for cfg in self.sorted(lambda r: (r.company_id.id, r.id)):
             cfg._authorize()
             self.env['gt.transit.automation']._discover(cfg)
         return True
 
     def action_process(self):
-        for cfg in self:
+        for cfg in self.sorted(lambda r: (r.company_id.id, r.id)):
             cfg._authorize()
             self.env['gt.transit.automation']._process(cfg, manual=True)
         return True
@@ -147,7 +147,7 @@ class Job(models.Model):
         return jobs
 
     def action_retry(self):
-        for job in self:
+        for job in self.sorted(lambda r: (r.company_id.id, r.id)):
             engine = self.env['gt.transit.engine']
             engine._authorize(job.company_id, job)
             engine._lock(job.company_id)
@@ -159,7 +159,7 @@ class Job(models.Model):
         return True
 
     def action_cancel(self):
-        for job in self:
+        for job in self.sorted(lambda r: (r.company_id.id, r.id)):
             engine = self.env['gt.transit.engine']
             engine._authorize(job.company_id, job)
             engine._lock(job.company_id)
@@ -389,7 +389,7 @@ class Journey(models.Model):
             journey.synchronization_status = 'Pending' if journey.sync_pending else 'Failed' if any(j.state == 'failed' for j in jobs) else 'Current snapshot' if journey.last_successful_refresh else 'Not refreshed'
 
     def action_request_sync(self):
-        for journey in self:
+        for journey in self.sorted(lambda r: (r.company_id.id, r.id)):
             self.env['gt.transit.engine']._authorize(journey.company_id, journey)
             self.env['gt.transit.sync.job']._request(journey.anchor_move_id, 'manual')
         return True
