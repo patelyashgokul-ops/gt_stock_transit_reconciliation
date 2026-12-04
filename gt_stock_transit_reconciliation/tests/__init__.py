@@ -7,3 +7,4 @@ from . import test_phase3
 from . import test_phase4
 from . import test_dashboard
 from . import test_reporting_upgrade
+from . import test_release_scenarios
