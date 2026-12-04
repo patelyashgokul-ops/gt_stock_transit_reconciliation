@@ -158,13 +158,13 @@ class Exposure(models.Model):
         if journey_domain is not None:
             domain.append(('reconciliation_id', 'any', journey_domain))
         rows = self._read_group(domain, groups,
-            ['raw_value:sum', 'definitely_overdue_value:sum', '__count', 'checked_at:min'])
+            ['raw_value:sum', 'definitely_overdue_value:sum', '__count', 'checked_at:min', 'captured_at:min'])
         result = []
         for row in rows:
             values = {name: value.id if isinstance(value, models.BaseModel) else value for name, value in zip(groups, row)}
             currency = row[1]
-            values.update(known_value=currency.round(row[-4]), known_overdue_value=currency.round(row[-3]),
-                line_count=row[-2], oldest_checked_at=row[-1])
+            values.update(known_value=currency.round(row[-5]), known_overdue_value=currency.round(row[-4]),
+                line_count=row[-3], oldest_checked_at=row[-2], oldest_captured_at=row[-1])
             result.append(values)
         return result
 
@@ -185,6 +185,7 @@ class Exposure(models.Model):
                 'uncertain_count': sum(r['line_count'] for r in selected if r['cost_status'] == 'uncertain'),
                 'excluded_count': sum(r['line_count'] for r in selected if r['cost_status'] == 'third_party'),
                 'oldest_checked_at': min((r['oldest_checked_at'] for r in selected if r['oldest_checked_at']), default=False),
+                'oldest_captured_at': min((r['oldest_captured_at'] for r in selected if r['oldest_captured_at']), default=False),
                 'cost_basis': 'Current company product reference-UoM cost at calculation time'})
         return result
 

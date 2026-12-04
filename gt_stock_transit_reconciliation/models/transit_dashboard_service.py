@@ -33,12 +33,16 @@ class Dashboard(models.AbstractModel):
         self.env['gt.transit.reconciliation'].check_access('read')
         if not self.env.user.has_group(GROUP + 'group_user'):
             raise AccessError(_('Transit reconciliation access is required.'))
+        if filters is not None and not isinstance(filters, dict):
+            raise ValidationError(_('Select supported dashboard filters.'))
         filters = filters or {}
         allowed = {'company_id', 'source_warehouse_id', 'destination_warehouse_id', 'transit_location_id',
                    'product_id', 'category_id', 'date_from', 'date_to', 'physical_status', 'deadline_status',
                    'case_status', 'responsible_id'}
         if not isinstance(filters, dict) or set(filters) - allowed:
             raise ValidationError(_('Select supported dashboard filters.'))
+        if 'company_id' in filters and (type(filters['company_id']) is not int or filters['company_id'] not in self.env.companies.ids):
+            raise AccessError(_('Select an allowed company.'))
         clean = {k: v for k, v in filters.items() if v not in (False, None, '')}
         company_id = clean.get('company_id', self.env.company.id)
         if type(company_id) is not int or company_id not in self.env.companies.ids:
@@ -70,7 +74,7 @@ class Dashboard(models.AbstractModel):
                                   ('deadline_status', 'deadline_status', 'gt.transit.reconciliation'),
                                   ('case_status', 'status', 'gt.transit.discrepancy')]:
             if key in clean:
-                if clean[key] not in dict(self.env[model]._fields[field]._description_selection(self.env)):
+                if not isinstance(clean[key], str) or clean[key] not in dict(self.env[model]._fields[field]._description_selection(self.env)):
                     raise ValidationError(_('Select a supported status.'))
                 domain.append(('discrepancy_ids.status' if key == 'case_status' else field, '=', clean[key]))
         for key, operator in [('date_from', '>='), ('date_to', '<')]:
@@ -207,11 +211,13 @@ class Dashboard(models.AbstractModel):
     @api.model
     def get_action(self, operation, filters=None, key=None, source_id=None, destination_id=None):
         clean, domain = self._scope(filters)
+        if not isinstance(operation, str):
+            raise ValidationError(_('Select a supported dashboard operation.'))
         model = 'gt.transit.reconciliation'
         if operation in self._metrics():
             domain += self._metrics()[operation]
         elif operation == 'aging':
-            if key not in dict(self.env[model]._fields['aging_bucket']._description_selection(self.env)):
+            if not isinstance(key, str) or key not in dict(self.env[model]._fields['aging_bucket']._description_selection(self.env)):
                 raise ValidationError(_('Select a supported aging bucket.'))
             domain += self._metrics()['active'] + ([('aging_bucket', 'in', [False, 'unknown'])] if key == 'unknown' else [('aging_bucket', '=', key)])
         elif operation in ('open_cases', 'pending', 'category', 'investigator'):
@@ -220,7 +226,7 @@ class Dashboard(models.AbstractModel):
             if operation == 'pending':
                 domain += [('status', '=', 'pending_approval'), ('current_proposal_id.decision', '=', 'pending')]
             elif operation == 'category':
-                if key not in dict(self.env[model]._fields['discrepancy_type']._description_selection(self.env)):
+                if not isinstance(key, str) or key not in dict(self.env[model]._fields['discrepancy_type']._description_selection(self.env)):
                     raise ValidationError(_('Select a supported discrepancy category.'))
                 domain.append(('discrepancy_type', '=', key))
             elif operation == 'investigator':

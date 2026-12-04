@@ -22,6 +22,8 @@ class ReportService(models.AbstractModel):
         return docs
 
     def _values(self, model, docids, data):
+        if data is not None and not isinstance(data, dict):
+            raise ValidationError(_('Use supported report parameters.'))
         docs = self._documents(model, docids)
         manager = self.env.user.has_group(GROUP + 'group_manager')
         requested = (data or {}).get('include_financial') or self.env.context.get('include_financial')
@@ -29,12 +31,14 @@ class ReportService(models.AbstractModel):
             raise AccessError(_('Financial reporting requires reconciliation manager access.'))
         financial = {}
         if model == 'gt.transit.reconciliation':
-            if sum(self.env['gt.transit.reconciliation.line'].search_count([('reconciliation_id', '=', d.id)]) for d in docs) > 2000:
+            if self.env['gt.transit.reconciliation.line'].search_count([('reconciliation_id', 'in', docs.ids)]) > 2000 or self.env['gt.transit.move.link'].search_count([('reconciliation_id', 'in', docs.ids), ('active', '=', True)]) > 2000:
                 raise ValidationError(_('Print fewer documents: a statement supports at most 2,000 product lines.'))
             if manager and requested:
                 for doc in docs:
                     financial[doc.id] = self.env['gt.transit.exposure']._dashboard_totals(doc.company_id.id, [('id', '=', doc.id)])
         else:
+            if self.env['gt.transit.proposal'].search_count([('case_id', 'in', docs.ids)]) + self.env['gt.transit.evidence'].search_count([('case_id', 'in', docs.ids)]) > 2000:
+                raise ValidationError(_('Print fewer cases: at most 2,000 proposal and evidence references are supported.'))
             docs.evidence_ids.check_access('read')
             docs.evidence_ids.attachment_id.check_access('read')
             docs.proposal_ids.check_access('read')
