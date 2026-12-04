@@ -18,7 +18,7 @@
         <p>Proposal #<span t-field="proposal.id"/> Â· Revision <span t-field="proposal.revision"/> Â· Submitted by <span t-field="proposal.submitted_by"/> at <span t-field="proposal.submitted_at"/></p>
         <p>Decision: <strong t-field="proposal.decision"/> Â· Validity: <strong t-field="proposal.validity"/> Â· Approved quantity: <span t-field="proposal.approved_quantity"/></p>
         <p>Actual reviewer: <span t-field="proposal.reviewed_by"/> Â· Review timestamp: <span t-field="proposal.reviewed_at"/></p><p t-field="proposal.review_notes"/>
-        <p>Submitted snapshot: <span t-out="proposal.snapshot"/></p>
+        <p>Submitted resolution: <span t-out="proposal.snapshot.get('proposed_resolution', '')"/></p><p>Submitted resolution type: <span t-out="proposal.snapshot.get('resolution', '')"/> ? Proposed quantity: <span t-out="proposal.snapshot.get('proposed_quantity', 0)"/></p>
     </div>
     <h3>Authorized evidence register</h3><p>Metadata only; file contents are not embedded.</p><table class="table table-sm"><thead><tr><th>Reference</th><th>Category</th><th>Description</th><th>Uploaded by / at</th><th>Active</th></tr></thead><tbody><tr t-foreach="o.evidence_ids" t-as="evidence"><td><span t-field="evidence.attachment_id.name"/></td><td><span t-field="evidence.category"/></td><td><span t-field="evidence.description"/></td><td><span t-field="evidence.uploaded_by"/> / <span t-field="evidence.uploaded_at"/></td><td><span t-field="evidence.active"/></td></tr></tbody></table>
     <h3>Related standard stock documents</h3><p t-out="', '.join(o.stock_move_ids.mapped('display_name'))"/>

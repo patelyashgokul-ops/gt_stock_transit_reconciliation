@@ -191,6 +191,16 @@ class Dashboard(models.AbstractModel):
         if manager:
             exposure = self.env['gt.transit.exposure']
             result['financial'] = exposure._dashboard_totals(clean['company_id'], domain)
+            route_exposure = {}
+            for row in exposure._get_breakdown([clean['company_id']], ['source_warehouse_id', 'destination_warehouse_id'], journey_domain=domain):
+                route_exposure.setdefault((row['source_warehouse_id'], row['destination_warehouse_id']), []).append(row)
+            for route in result['routes']:
+                route['financial'] = exposure._totals_from_rows(clean['company_id'], route_exposure.get((route['source_id'], route['destination_id']), []))
+            attention_exposure = {}
+            for row in exposure._get_breakdown([clean['company_id']], ['reconciliation_id'], journey_domain=domain + [('id', 'in', attention.ids)]):
+                attention_exposure.setdefault(row['reconciliation_id'], []).append(row)
+            for row in result['attention']:
+                row['financial'] = exposure._totals_from_rows(clean['company_id'], attention_exposure.get(row['id'], []))
             result['synchronization'] = [{'state': state, 'count': count} for state, count in self.env['gt.transit.sync.job']._read_group([('company_id', '=', clean['company_id'])], ['state'], ['__count'])]
         return result
 

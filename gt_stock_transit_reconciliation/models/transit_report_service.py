@@ -50,6 +50,14 @@ class Statement(models.AbstractModel):
         return self.env['gt.transit.report.service']._values('gt.transit.reconciliation', docids, data)
 
 
+class Journey(models.Model):
+    _inherit = 'gt.transit.reconciliation'
+
+    def action_print_financial_statement(self):
+        self.env['gt.transit.report.service']._documents(self._name, self.ids, manager=True)
+        return self.env.ref(GROUP + 'action_statement_report').report_action(self, data={'include_financial': True})
+
+
 class CaseReport(models.AbstractModel):
     _name = 'report.gt_stock_transit_reconciliation.case_report'
     _description = 'Stock Transit Discrepancy Investigation Report'
@@ -72,6 +80,13 @@ class ReportWizard(models.TransientModel):
     case_status = fields.Selection(selection=lambda s: s.env['gt.transit.discrepancy']._fields['status']._description_selection(s.env))
     include_financial = fields.Boolean(groups=GROUP + 'group_manager')
     summary_only = fields.Boolean(default=True, help='Detailed output is limited to 200 journeys. Narrow the cohort for a longer list.')
+
+    @api.onchange('company_id')
+    def _onchange_company(self):
+        self.source_warehouse_id = False
+        self.destination_warehouse_id = False
+        if self.product_id.company_id and self.product_id.company_id != self.company_id:
+            self.product_id = False
 
     def _filters(self):
         self.ensure_one()

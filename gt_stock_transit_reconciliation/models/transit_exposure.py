@@ -150,7 +150,7 @@ class Exposure(models.Model):
         for company in companies:
             self.env['gt.transit.engine']._authorize(company)
         allowed = {'source_warehouse_id', 'destination_warehouse_id', 'product_id', 'category_id',
-                   'deadline_status', 'aging_bucket', 'physical_status'}
+                   'deadline_status', 'aging_bucket', 'physical_status', 'reconciliation_id'}
         if not isinstance(group_by or [], list) or set(group_by or []) - allowed:
             raise ValidationError('Select supported exposure grouping fields.')
         groups = ['company_id', 'currency_id', 'cost_status'] + list(dict.fromkeys(group_by or []))
@@ -170,6 +170,9 @@ class Exposure(models.Model):
 
     def _dashboard_totals(self, company_id, journey_domain):
         rows = self._get_breakdown([company_id], journey_domain=journey_domain)
+        return self._totals_from_rows(company_id, rows)
+
+    def _totals_from_rows(self, company_id, rows):
         company = self.env['res.company'].browse(company_id)
         result = []
         for currency_id in sorted({r['currency_id'] for r in rows} or {company.currency_id.id}):

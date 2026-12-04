@@ -98,7 +98,12 @@ export class TransitDashboard extends Component {
     syncHistory() { return this.action.doAction("gt_stock_transit_reconciliation.action_p4_sync_job"); }
     date(value) { return value ? formatDateTime(deserializeDateTime(value)) : _t("Unavailable"); }
     money(value, currencyId) { return formatMonetary(value, { currencyId }); }
-    label(value) { return (value || _t("Unknown")).replaceAll("_", " "); }
+    label(value) {
+        const options = this.state.options || {};
+        const choice = [...(options.physical || []), ...(options.deadlines || []), ...(options.cases || [])].find(([key]) => key === value);
+        return choice?.[1] || ({ healthy: _t("Healthy"), processing: _t("Processing"), stale: _t("Stale data"),
+            warning: _t("Business warnings"), failure: _t("Technical failures"), no_sync: _t("No synchronization yet") })[value] || _t("Unknown");
+    }
     get routes() {
         return [...(this.state.data?.routes || [])].sort((a, b) => (b[this.state.sort] || 0) - (a[this.state.sort] || 0));
     }
