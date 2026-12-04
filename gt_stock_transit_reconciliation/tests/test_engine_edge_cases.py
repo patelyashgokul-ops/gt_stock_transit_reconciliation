@@ -1,0 +1,95 @@
+"""Adversarial business cases supplementing the Phase 1 stock fixtures."""
+from odoo import Command
+from odoo.exceptions import ValidationError
+from .common import TransitCase
+
+
+class TestEngineEdgeCases(TransitCase):
+    def sync(self, move):
+        return self.env['gt.transit.engine'].with_user(self.manager)._sync_moves(move.with_user(self.manager))
+
+    def pair(self, quantity=10, received=10, product=None, lot=None):
+        product = product or self.product
+        d = self.completed_move(product, self.wa.lot_stock_id, self.company_transit, quantity, lot)
+        r = self.completed_move(product, self.company_transit, self.w2.lot_stock_id, received, lot)
+        r.move_orig_ids = d
+        return d, r
+
+    def planned_receipt(self, dispatch):
+        return self.env['stock.move'].create({'company_id': self.a.id, 'product_id': dispatch.product_id.id,
+            'uom_id': dispatch.product_id.uom_id.id, 'product_uom_qty': 10,
+            'location_id': self.company_transit.id, 'location_dest_id': self.w2.lot_stock_id.id,
+            'move_orig_ids': [Command.link(dispatch.id)]})
+
+    def unlinked(self):
+        dispatch, receipt = self.pair()
+        receipt.move_orig_ids = False
+        self.env['gt.transit.route.policy'].create({'name': 'Explicit evidence route', 'company_id': self.a.id,
+            'source_warehouse_id': self.wa.id, 'destination_warehouse_id': self.w2.id,
+            'transit_location_id': self.company_transit.id, 'duration_hours': 4})
+        return dispatch, receipt, self.sync(dispatch)
+
+    def wizard(self, journey, receipt, quantity=10):
+        return self.env['gt.transit.match.wizard'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'move_line_id': receipt.move_line_ids.id,
+            'quantity': quantity, 'justification': 'Carrier and source stock evidence reviewed.'})
+
+    def test_missing_destination_persists_review_facts(self):
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status, 'unmatched')
+        self.assertFalse(journey.destination_warehouse_id)
+        self.assertEqual(journey.line_ids.net_dispatched, 10)
+        self.assertTrue(journey.finding_ids)
+
+    def test_full_dispatch_reversal_has_no_stock_in_transit(self):
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        self.planned_receipt(dispatch)
+        reverse = self.completed_move(self.product, self.company_transit, self.wa.lot_stock_id, 10)
+        reverse.origin_returned_move_id = dispatch
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.line_ids.net_dispatched, 0)
+        self.assertEqual(journey.line_ids.outstanding, 0)
+        self.assertEqual(journey.physical_status, 'matched')
+
+    def test_fractional_actual_serial_requires_review(self):
+        lot = self.env['stock.lot'].create({'name': 'EDGE-SERIAL', 'product_id': self.serial_product.id,
+                                           'company_id': self.a.id})
+        dispatch, receipt = self.pair(1, 1, self.serial_product, lot)
+        # Normal validation refuses fractional serials. Isolate a legacy-source
+        # anomaly with SQL; it is not evidence about a normal stock workflow.
+        self.env.cr.execute('UPDATE stock_move_line SET quantity=0.5 WHERE move_id IN %s',
+                            [tuple((dispatch | receipt).ids)])
+        self.env.cr.execute('UPDATE stock_move SET quantity=0.5 WHERE id IN %s',
+                            [tuple((dispatch | receipt).ids)])
+        self.env.invalidate_all()
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status, 'difference_detected')
+        self.assertTrue(journey.finding_ids.filtered(lambda f: 'serial' in f.code))
+
+    def test_partial_manual_allocation_preserves_unallocated_warning(self):
+        dispatch, receipt, journey = self.unlinked()
+        wizard = self.wizard(journey, receipt, 6)
+        wizard.action_preview()
+        wizard.action_confirm()
+        self.assertEqual(journey.line_ids.net_received, 6)
+        self.assertEqual(journey.physical_status, 'unmatched')
+        self.assertIn('unallocated_quantity', journey.finding_ids.mapped('code'))
+        self.assertEqual(receipt.quantity, 10)
+
+    def test_preview_detects_unsynchronized_other_source_change(self):
+        dispatch, receipt, journey = self.unlinked()
+        wizard = self.wizard(journey, receipt)
+        wizard.action_preview()
+        dispatch.date = '2026-12-01 09:00:00'
+        with self.assertRaises(ValidationError):
+            wizard.action_confirm()
+        self.assertFalse(journey.move_link_ids.filtered(lambda l: l.attribution_method == 'manual'))
+
+    def test_expected_route_policy_is_captured(self):
+        dispatch, receipt, journey = self.unlinked()
+        policy = self.env['gt.transit.route.policy'].search([('name', '=', 'Explicit evidence route')])
+        policy.responsible_id = self.manager
+        journey.with_user(self.manager).action_refresh()
+        self.assertEqual(journey.route_policy_id, policy)
+        self.assertEqual(journey.responsible_id, self.manager)
