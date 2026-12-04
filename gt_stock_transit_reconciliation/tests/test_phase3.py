@@ -712,9 +712,12 @@ class TestPhase3(TransitCase):
         self.assertEqual(old.validity, 'superseded')
         case.action_start_investigation()
         case.write({'resolution_type': 'administrative_acknowledgment', 'proposed_quantity': 10})
+        with self.assertRaises(ValidationError):
+            case.action_submit_resolution()
+        case.write({'proposed_quantity': 0})
         case.action_submit_resolution()
         case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
-        self.assertEqual(case.approved_quantity, 20)
+        self.assertEqual(case.approved_quantity, 10)
         self.assertEqual(case.active_approved_quantity, 10)
         self.assertEqual(old.approved_quantity, 10)
         self.assertEqual(case.line_id.outstanding, 10)

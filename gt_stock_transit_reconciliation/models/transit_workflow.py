@@ -226,7 +226,7 @@ class Case(models.Model):
         self._authorize()
         engine = self.env['gt.transit.engine']
         engine._serialize_company(self.company_id)
-        sources = self.reconciliation_id.source_move_ids | self.stock_move_ids | self.disposal_move_ids
+        sources = self.reconciliation_id.source_move_ids | self._proof_moves()
         sources.check_access('read')
         engine._lock_sources(sources)
         sources.invalidate_recordset()
@@ -458,6 +458,8 @@ class Case(models.Model):
         if self.uom_id and not math.isclose(quantity, self.uom_id.round(quantity), abs_tol=1e-9, rel_tol=1e-9):
             raise ValidationError('Proposed quantity must comply with the reference UoM precision.')
         if self.quantity and self.scope_kind != 'review':
+            if self.source_review_required and quantity > max(self.remaining_quantity - self._reaffirm_quantity(0), 0):
+                raise ValidationError('Previously approved affected units require a zero-new-allocation renewed review; do not allocate the same scope twice.')
             renewed_review = (quantity == 0 and self.source_review_required and self.approved_quantity > 0 and
                 self.resolution_type in ('administrative_acknowledgment', 'documentation_correction', 'matching_correction',
                                          'received_later', 'returned_to_source', 'other'))
@@ -673,14 +675,18 @@ class Case(models.Model):
                 'links': [[l.id, l.move_id.id, l.move_line_id.id, l.normalized_quantity, l.contribution_type,
                            str(l.movement_at), l.active, l.review_reference] for l in relevant.sorted('id')]}
 
-    def _case_material_facts(self):
-        self.ensure_one()
-        facts = self._material_facts(self.reconciliation_id, self.line_id)
+    def _proof_moves(self):
         references = self.stock_move_ids | self.disposal_move_ids
-        historical = self.proposal_ids.filtered(lambda p: p.decision == 'approved' and p.validity in ('current', 'legacy'))
+        historical = self.proposal_ids.filtered(lambda p: p.decision == 'approved')
         for proposal in historical:
             references |= self.env['stock.move'].browse(proposal.snapshot.get('moves', []) +
                 [row[0] for row in proposal.snapshot.get('disposals', [])])
+        return references
+
+    def _case_material_facts(self):
+        self.ensure_one()
+        facts = self._material_facts(self.reconciliation_id, self.line_id)
+        references = self._proof_moves()
         references.check_access('read')
         # Compare evidence-bearing facts, excluding downstream graph edges and
         # display metadata that do not invalidate a completed receipt/correction.
