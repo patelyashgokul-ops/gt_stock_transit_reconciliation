@@ -41,6 +41,8 @@ class TestFoundation(TransitCase):
         self.env['gt.transit.move.link'].sudo().create(vals)
         with self.assertRaises(ValidationError),self.cr.savepoint():
             self.env['gt.transit.move.link'].sudo().create(dict(vals,allocation_key='second'))
+        split = self.env['gt.transit.move.link'].sudo().create(dict(vals,allocation_key='valid-split',normalized_quantity=1))
+        self.assertEqual(split.normalized_quantity,1)
 
     def test_cross_company_route_and_source(self):
         w=self.env['stock.warehouse'].create({'name':'Other company warehouse','code':'TCB','company_id':self.b.id})

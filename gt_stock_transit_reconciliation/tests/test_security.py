@@ -75,7 +75,7 @@ class TestSecurity(TransitCase):
                         {'context': {'bypass_security':True, 'allowed_company_ids':[self.a.id]}})
             with self.assertRaises((AccessError, UserError)):
                 call_kw(self.env['gt.transit.audit'].with_user(user), '_record_event', [], {})
-            result = model.load(['id', 'physical_status'], [[self.journey.id, 'matched']])
+            result = model.load(['.id', 'physical_status'], [[str(self.journey.id), 'matched']])
             self.assertTrue(result['messages'])
             self.assertEqual(self.journey.physical_status, 'pending_dispatch')
         case = self.env['gt.transit.discrepancy'].with_user(self.user).create(
