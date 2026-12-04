@@ -121,17 +121,9 @@ class Exposure(models.Model):
         totals = []
         for company in companies:
             rows = [row for row in grouped if row['company_id'] == company.id]
-            for currency_id in sorted({row['currency_id'] for row in rows} or {company.currency_id.id}):
-                selected = [row for row in rows if row['currency_id'] == currency_id]
-                timestamps = [row['oldest_checked_at'] for row in selected if row['oldest_checked_at']]
-                totals.append({'company_id': company.id, 'currency_id': currency_id,
-                    'known_value': sum(row['known_value'] for row in selected),
-                    'known_overdue_value': sum(row['known_overdue_value'] for row in selected),
-                    'missing_cost_count': sum(row['line_count'] for row in selected if row['cost_status'] in ('unavailable', 'invalid', 'zero_unverified')),
-                    'uncertain_count': sum(row['line_count'] for row in selected if row['cost_status'] == 'uncertain'),
-                    'excluded_count': sum(row['line_count'] for row in selected if row['cost_status'] == 'third_party'),
-                    'oldest_checked_at': min(timestamps, default=False),
-                    'domain': [('company_id', '=', company.id), ('currency_id', '=', currency_id), ('current', '=', True)]})
+            for result in self._totals_from_rows(company.id, rows):
+                result['domain'] = [('company_id', '=', company.id), ('currency_id', '=', result['currency_id']), ('current', '=', True)]
+                totals.append(result)
         return totals
 
     def action_verify_zero(self):

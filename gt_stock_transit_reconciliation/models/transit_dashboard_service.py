@@ -113,7 +113,9 @@ class Dashboard(models.AbstractModel):
 
     @api.model
     def get_options(self, company_id=None):
-        clean, domain = self._scope({'company_id': company_id} if company_id else {})
+        if company_id is not None and type(company_id) is not int:
+            raise ValidationError(_('Select a valid company.'))
+        clean, domain = self._scope({'company_id': company_id} if company_id is not None else {})
         company_id = clean['company_id']
         def options(model, scope):
             return self.env[model].search_read(scope, ['display_name'], limit=200)
@@ -242,7 +244,7 @@ class Dashboard(models.AbstractModel):
                     raise ValidationError(_('Select a supported discrepancy category.'))
                 domain.append(('discrepancy_type', '=', key))
             elif operation == 'investigator':
-                if type(key) not in (int, bool) or (key and key < 1):
+                if key is not False and (type(key) is not int or key < 1):
                     raise ValidationError(_('Select an investigator.'))
                 domain.append(('responsible_id', '=', key))
         elif operation == 'financial':
@@ -252,8 +254,9 @@ class Dashboard(models.AbstractModel):
         elif operation != 'attention':
             raise ValidationError(_('Select a supported dashboard operation.'))
         if source_id is not None or destination_id is not None:
-            if model != 'gt.transit.reconciliation' or type(source_id) not in (int, bool) or type(destination_id) not in (int, bool):
+            if model != 'gt.transit.reconciliation' or any(value is not False and (type(value) is not int or value < 1) for value in (source_id, destination_id)):
                 raise ValidationError(_('Select a supported route.'))
+            self._scope(dict(clean, source_warehouse_id=source_id, destination_warehouse_id=destination_id))
             domain += [('source_warehouse_id', '=', source_id), ('destination_warehouse_id', '=', destination_id)]
         if operation == 'attention':
             domain = list(Domain(domain) & Domain.OR([Domain(v) for v in [self._metrics()['active'], self._metrics()['difference'], self._metrics()['unmatched'], [('discrepancy_ids.status', 'in', ACTIVE_CASES)]]]))

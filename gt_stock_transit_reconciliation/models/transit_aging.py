@@ -44,11 +44,11 @@ class Journey(models.Model):
     latest_dispatch_at = fields.Datetime(readonly=True)
     oldest_outstanding_at = fields.Datetime(readonly=True)
     completion_at = fields.Datetime(readonly=True)
-    age_hours = fields.Float(readonly=True, help='Oldest possible age when attribution is uncertain.')
-    youngest_age_hours = fields.Float(readonly=True)
-    actual_duration_hours = fields.Float(readonly=True)
-    remaining_hours = fields.Float(readonly=True)
-    overdue_hours = fields.Float(readonly=True, help='An oldest-possible bound when the deadline status is uncertain.')
+    age_hours = fields.Float(aggregator=False, readonly=True, help='Oldest possible age when attribution is uncertain.')
+    youngest_age_hours = fields.Float(aggregator=False, readonly=True)
+    actual_duration_hours = fields.Float(aggregator=False, readonly=True)
+    remaining_hours = fields.Float(aggregator=False, readonly=True)
+    overdue_hours = fields.Float(aggregator=False, readonly=True, help='An oldest-possible bound when the deadline status is uncertain.')
     aging_confidence = fields.Selection([('exact', 'Attributable'), ('mixed', 'Partially attributable'),
         ('uncertain', 'Uncertain bound'), ('unknown', 'Unavailable')], readonly=True)
     aging_bucket = fields.Selection([(x, label) for x, label in [
