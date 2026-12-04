@@ -24,6 +24,7 @@ class Line(models.Model):
     reported_damage = fields.Float()
     outstanding_since = fields.Datetime(index=True)
     ambiguous = fields.Boolean(default=True)
+    invalid_source = fields.Boolean(default=False, help='Engine detected invalid negative physical source facts.')
     matching_status = fields.Selection([('unmatched','Unmatched'),('matched','Matched'),('difference','Difference')], default='unmatched')
     move_link_ids = fields.One2many('gt.transit.move.link', 'line_id')
 
@@ -41,7 +42,7 @@ class Line(models.Model):
         for r in self:
             if r.uom_id != r.product_id.uom_id or (r.lot_id and r.lot_id.product_id != r.product_id):
                 raise ValidationError('Use product reference UoM and matching lot identity.')
-            if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals) < 0 or (not r.ambiguous and min(r.net_dispatched,r.net_received) < 0):
+            if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals) < 0 or (not r.invalid_source and min(r.net_dispatched,r.net_received) < 0):
                 raise ValidationError('Inconsistent source quantities require review.')
 
             if r.matching_status == 'matched' and (r.ambiguous or (r.product_id.tracking != 'none' and not r.lot_id) or r.product_id.uom_id.compare(r.net_dispatched,r.net_received)):

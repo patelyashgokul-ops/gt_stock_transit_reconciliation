@@ -346,7 +346,7 @@ class Engine(models.AbstractModel):
             difference |= delta < 0 or invalid
             line.sudo().write({'gross_dispatched': totals['dispatch'], 'gross_received': totals['receipt'],
                 'dispatch_reversals': totals['dispatch_reversal'], 'receipt_reversals': totals['receipt_reversal'],
-                'ambiguous': True, 'matching_status': 'unmatched',
+                'ambiguous': True, 'invalid_source': invalid, 'matching_status': 'unmatched',
                 # Earliest possible age only: no invented FIFO aging of pooled stock.
                 'outstanding_since': min((c[0].move_id.date for c in entries if c[1] == 'dispatch'), default=False) if delta > 0 else False})
         if outstanding and any(m.state == 'cancel' and self._boundary(m) == 'receipt' for m in moves):
