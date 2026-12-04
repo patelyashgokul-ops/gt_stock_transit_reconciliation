@@ -173,6 +173,26 @@ class TestEngineEdgeCases(TransitCase):
         with self.assertRaises(ValidationError):
             self.wizard(journey,receipt,1).action_preview()
 
+    def test_owned_matching_wizard_respects_active_company_scope(self):
+        from odoo.tests.common import new_test_user
+        from odoo.exceptions import AccessError
+        manager = new_test_user(self.env,login='wizard_multi_manager',
+            groups='gt_stock_transit_reconciliation.group_manager',
+            company_id=self.a.id,company_ids=[(6,0,[self.a.id,self.b.id])])
+        source = self.env['stock.warehouse'].create({'name':'Wizard B source','code':'WBS','company_id':self.b.id})
+        destination = self.env['stock.warehouse'].create({'name':'Wizard B destination','code':'WBD','company_id':self.b.id})
+        journey = self.env['gt.transit.reconciliation'].sudo().create({'company_id':self.b.id,
+            'source_warehouse_id':source.id,'destination_warehouse_id':destination.id,
+            'transit_location_id':self.company_b_transit.id,'identity_key':'wizard-b-scope'})
+        dispatch, receipt = self.pair()
+        wizard = self.env['gt.transit.match.wizard'].with_user(manager).with_context(allowed_company_ids=[self.a.id,self.b.id]).create({
+            'reconciliation_id':journey.id,'move_line_id':receipt.move_line_ids.id,
+            'quantity':1,'justification':'Draft scope test; no allocation confirmed.'})
+        with self.assertRaises(AccessError):
+            wizard.with_context(allowed_company_ids=[self.a.id]).read(['company_id'])
+        with self.assertRaises(AccessError):
+            wizard.with_context(allowed_company_ids=[self.a.id]).action_confirm()
+
     def test_orphan_receipt_preserves_anchor_when_dispatch_is_linked(self):
         receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
         journey = self.sync(receipt)
