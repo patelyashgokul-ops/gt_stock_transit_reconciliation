@@ -17,3 +17,5 @@ from . import transit_automation
 from . import transit_history
 from . import transit_exposure
 from . import transit_notifications
+from . import transit_dashboard_service
+from . import transit_report_service

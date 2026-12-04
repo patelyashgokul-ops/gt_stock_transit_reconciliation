@@ -142,6 +142,9 @@ class Exposure(models.Model):
 
     def get_breakdown(self, company_ids, group_by=None):
         """Restricted, SQL-grouped Phase 5 interface; currencies always remain separate."""
+        return self._get_breakdown(company_ids, group_by)
+
+    def _get_breakdown(self, company_ids, group_by=None, journey_domain=None):
         self.check_access('read')
         companies = self.env['res.company'].browse(company_ids).exists()
         for company in companies:
@@ -151,7 +154,10 @@ class Exposure(models.Model):
         if not isinstance(group_by or [], list) or set(group_by or []) - allowed:
             raise ValidationError('Select supported exposure grouping fields.')
         groups = ['company_id', 'currency_id', 'cost_status'] + list(dict.fromkeys(group_by or []))
-        rows = self._read_group([('company_id', 'in', companies.ids), ('current', '=', True)], groups,
+        domain = [('company_id', 'in', companies.ids), ('current', '=', True)]
+        if journey_domain is not None:
+            domain.append(('reconciliation_id', 'any', journey_domain))
+        rows = self._read_group(domain, groups,
             ['raw_value:sum', 'definitely_overdue_value:sum', '__count', 'checked_at:min'])
         result = []
         for row in rows:
@@ -160,6 +166,23 @@ class Exposure(models.Model):
             values.update(known_value=currency.round(row[-4]), known_overdue_value=currency.round(row[-3]),
                 line_count=row[-2], oldest_checked_at=row[-1])
             result.append(values)
+        return result
+
+    def _dashboard_totals(self, company_id, journey_domain):
+        rows = self._get_breakdown([company_id], journey_domain=journey_domain)
+        company = self.env['res.company'].browse(company_id)
+        result = []
+        for currency_id in sorted({r['currency_id'] for r in rows} or {company.currency_id.id}):
+            selected = [r for r in rows if r['currency_id'] == currency_id]
+            currency = self.env['res.currency'].browse(currency_id)
+            result.append({'company_id': company_id, 'currency_id': currency_id, 'currency': currency.name,
+                'known_value': sum(r['known_value'] for r in selected),
+                'known_overdue_value': sum(r['known_overdue_value'] for r in selected),
+                'missing_cost_count': sum(r['line_count'] for r in selected if r['cost_status'] in ('unavailable', 'invalid', 'zero_unverified')),
+                'uncertain_count': sum(r['line_count'] for r in selected if r['cost_status'] == 'uncertain'),
+                'excluded_count': sum(r['line_count'] for r in selected if r['cost_status'] == 'third_party'),
+                'oldest_checked_at': min((r['oldest_checked_at'] for r in selected if r['oldest_checked_at']), default=False),
+                'cost_basis': 'Current company product reference-UoM cost at calculation time'})
         return result
 
 
