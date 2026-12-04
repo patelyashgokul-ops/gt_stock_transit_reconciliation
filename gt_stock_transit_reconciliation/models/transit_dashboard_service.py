@@ -61,7 +61,10 @@ class Dashboard(models.AbstractModel):
             record = self.env[model].browse(clean[key]).exists()
             if not record:
                 raise ValidationError(_('The selected filter no longer exists.'))
-            record.check_access('read')
+            try:
+                record.check_access('read')
+            except AccessError:
+                raise AccessError(_('The selected filter is unavailable for your access.')) from None
             if 'company_id' in record._fields and key != 'responsible_id' and record.company_id and record.company_id.id != company_id:
                 raise AccessError(_('Filter records must belong to the selected company.'))
             if key == 'responsible_id' and company_id not in record.company_ids.ids:

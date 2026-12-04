@@ -19,8 +19,11 @@ class ReportService(models.AbstractModel):
             raise ValidationError(_('Select between 1 and 100 report records.'))
         docs = self.env[model].browse(docids).exists()
         if len(docs) != len(set(docids)):
-            raise AccessError(_('One or more requested documents are unavailable.'))
-        docs.check_access('read')
+            raise AccessError(_('The requested report documents are unavailable for your access.'))
+        try:
+            docs.check_access('read')
+        except AccessError:
+            raise AccessError(_('The requested report documents are unavailable for your access.')) from None
         if any(d.company_id not in self.env.companies for d in docs):
             raise AccessError(_('Report documents must belong to allowed companies.'))
         return docs
