@@ -348,8 +348,10 @@ class Case(models.Model):
                 raise ValidationError('The claimed receipt must resolve the affected outstanding stock; synchronize first.')
         if self.resolution_type == 'documentation_correction' and not moves:
             raise ValidationError('Documentation correction requires completed correction references.')
-        if self.resolution_type == 'documentation_correction' and self.original_facts == self._material_facts(self.reconciliation_id, self.line_id):
-            raise ValidationError('No verified source correction has changed the originally detected facts.')
+        if self.resolution_type == 'documentation_correction':
+            current_physical = self._material_facts(self.reconciliation_id, self.line_id)
+            if all((self.original_facts or {}).get(key) == current_physical[key] for key in ('lines', 'links')):
+                raise ValidationError('No verified source correction has changed the originally detected facts.')
         if self.resolution_type == 'confirmed_loss' and (not self.line_id or quantity <= 0 or self.line_id.uom_id.compare(quantity, self.line_id.outstanding) > 0):
             raise ValidationError('Confirmed loss requires an affected physical outstanding identity.')
         if self.resolution_type == 'matching_correction':
@@ -583,7 +585,9 @@ class Case(models.Model):
             if material == case.material_digest:
                 continue
             previous = case.current_facts
-            changed = bool(case.material_digest)
+            previous_normalized = dict(previous or {})
+            previous_normalized.setdefault('supporting_stock', [])
+            changed = bool(case.material_digest) and digest([previous_normalized, case.finding_present]) != material
             vals = {'material_digest': material, 'current_facts': facts, 'finding_present': present,
                     'source_revision_current': journey.source_revision}
             if case.line_id and case.discrepancy_type in ('shortage', 'excess_receipt', 'missing_lot', 'unexpected_lot', 'missing_serial', 'unexpected_serial'):
