@@ -28,3 +28,13 @@ class Reconciliation(models.Model):
     line_ids = fields.One2many('gt.transit.reconciliation.line', 'reconciliation_id')
     move_link_ids = fields.One2many('gt.transit.move.link', 'reconciliation_id')
     discrepancy_ids = fields.One2many('gt.transit.discrepancy', 'reconciliation_id')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        if not self.env.su:
+            raise AccessError('Journey creation is reserved for trusted synchronization.')
+        for vals in vals_list:
+            company = vals.get('company_id', self.env.company.id)
+            if not vals.get('name'):
+                vals['name'] = str(company) + '/' + self.env['ir.sequence'].next_by_code('gt.transit.reconciliation')
+        return super().create(vals_list)
