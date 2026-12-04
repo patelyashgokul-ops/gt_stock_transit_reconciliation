@@ -636,7 +636,8 @@ class TestPhase3(TransitCase):
         activities = case.activity_ids
         protected = [(evidence.attachment_id, ['name']), (activities, ['summary']), (message, ['body'])]
         role = self.env.ref('gt_stock_transit_reconciliation.group_user')
-        self.user.write({'group_ids': [(3, role.id)]})
+        self.user.write({'group_ids': [(3, role.id), (4, self.env.ref('base.group_user').id),
+                                      (4, self.env.ref('stock.group_stock_user').id)]})
         self.assertFalse(self.user.has_group('gt_stock_transit_reconciliation.group_user'))
         for records, names in protected:
             with self.assertRaises(AccessError):
