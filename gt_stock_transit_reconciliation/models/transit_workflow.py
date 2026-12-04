@@ -99,7 +99,11 @@ class Case(models.Model):
         self._authorize()
         engine = self.env['gt.transit.engine']
         engine._serialize_company(self.company_id)
-        engine._lock_sources(self.reconciliation_id.source_move_ids)
+        sources = self.reconciliation_id.source_move_ids | self.stock_move_ids | self.disposal_move_ids
+        sources.check_access('read')
+        engine._lock_sources(sources)
+        sources.invalidate_recordset()
+        sources.move_line_ids.invalidate_recordset()
         self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [self.reconciliation_id.id])
         self.env.cr.execute('SELECT id FROM gt_transit_discrepancy WHERE id=%s FOR UPDATE', [self.id])
         self.invalidate_recordset()
@@ -162,7 +166,7 @@ class Case(models.Model):
                 'unexpected_lot', 'missing_serial', 'unexpected_serial') else 'normal'
             record = super(Case, clean).create(vals)
             record._check_owner(record.responsible_id)
-            facts = record._material_facts(journey, record.line_id)
+            facts = record._case_material_facts()
             record._set({'current_facts': facts, 'original_facts': facts, 'material_digest': digest([facts, True])})
             record._event('case_created', 'Manual discrepancy report; physical facts unchanged.')
             if record.discrepancy_type == 'damage':
@@ -376,7 +380,7 @@ class Case(models.Model):
             'moves': moves.sorted('id').ids, 'matching_link': self.matching_link_id.id,
             'disposals': [[m.id, str(m.date), m.quantity_product_uom, m.state] for m in disposals.sorted('id')],
             'source_revision': self.reconciliation_id.source_revision,
-            'facts': self._material_facts(self.reconciliation_id, self.line_id),
+            'facts': self._case_material_facts(),
             'investigator': self.responsible_id.id}
 
     def action_submit_resolution(self):
@@ -391,6 +395,7 @@ class Case(models.Model):
                 'source_revision': self.reconciliation_id.source_revision, 'submitted_by': self.env.uid,
                 'submitted_at': fields.Datetime.now()})
             self._set({'current_proposal_id': proposal.id, 'submitted_revision': self.reconciliation_id.source_revision})
+            self._set({'current_facts': snapshot['facts'], 'material_digest': digest([snapshot['facts'], self.finding_present])})
             self._transition(('investigating',), 'pending_approval', 'resolution_submitted', str(proposal.id))
             # The submitted revision is the material revision before the state-only transition.
             self._set({'case_revision': proposal.revision})
@@ -515,6 +520,15 @@ class Case(models.Model):
                 'links': [[l.id, l.move_id.id, l.move_line_id.id, l.normalized_quantity, l.contribution_type,
                            str(l.movement_at), l.active, l.review_reference] for l in relevant.sorted('id')]}
 
+    def _case_material_facts(self):
+        self.ensure_one()
+        facts = self._material_facts(self.reconciliation_id, self.line_id)
+        references = self.stock_move_ids | self.disposal_move_ids
+        references.check_access('read')
+        facts['supporting_stock'] = json.loads(json.dumps(
+            self.env['gt.transit.engine']._snapshot(references), default=str)) if references else []
+        return facts
+
     @api.model
     def _consume_findings(self, journey):
         """After engine persistence, under its locks. Never calls synchronization."""
@@ -563,7 +577,7 @@ class Case(models.Model):
             case._event('finding_associated', key)
             cases |= case
         for case in cases:
-            facts = self._material_facts(journey, case.line_id)
+            facts = case._case_material_facts()
             present = case.finding_key in detected if case.detection_source == 'engine' else True
             material = digest([facts, present])
             if material == case.material_digest:
