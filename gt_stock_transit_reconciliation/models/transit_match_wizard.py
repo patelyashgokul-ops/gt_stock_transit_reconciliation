@@ -85,6 +85,11 @@ class MatchWizard(models.TransientModel):
         return digest(facts), kind, capacity, allocated
 
     def action_preview(self):
+        self.ensure_one()
+        journey = self.reconciliation_id
+        engine = self.env['gt.transit.engine']
+        engine._authorize(journey.company_id, journey)
+        engine._sync_moves(journey.anchor_move_id | journey.move_link_ids.move_id, journey)
         revision, kind, capacity, allocated = self._facts()
         line = self.reconciliation_id.line_ids.filtered(lambda l: l.product_id == self.product_id and l.lot_id == self.lot_id and l.owner_id == self.owner_id)
         change = -self.revoke_link_id.normalized_quantity if self.revoke_link_id else self.quantity
