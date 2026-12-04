@@ -63,6 +63,8 @@ class TestPhase3(TransitCase):
 
     def test_p3_01_04_route_validation(self):
         self.assertEqual(self.policy.duration_hours, 48)
+        days = self.policy.copy({'transit_location_id': self.location.id, 'duration_unit': 'days', 'duration_display': 2})
+        self.assertEqual(days.duration_hours, 48)
         for vals in [{'duration_hours': 0}, {'duration_hours': -1}, {'warning_hours': -1}, {'warning_hours': 49}]:
             with self.assertRaises((IntegrityError, ValidationError)), self.cr.savepoint():
                 self.policy.write(vals)
@@ -111,6 +113,8 @@ class TestPhase3(TransitCase):
         self.assertEqual(elapsed(start, start + timedelta(hours=72)), 72)
         aware = start.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30)))
         self.assertEqual(elapsed(aware, start + timedelta(hours=1)), 1)
+        self.assertEqual(fields.Datetime.context_timestamp(self.journey.with_context(tz='Asia/Kolkata'), start).utcoffset(),
+                         timedelta(hours=5, minutes=30))
         for value, result in [(0, '0_3'), (71.999, '0_3'), (72, '3_8'), (192, '8_16'), (384, '16_31'), (744, '31_plus')]:
             self.assertEqual(bucket(value), result)
         end = start + timedelta(hours=48)
@@ -534,6 +538,38 @@ class TestPhase3(TransitCase):
         self.assertEqual(nonquantity.quantity, 0)
         self.assertEqual(nonquantity.uom_id, self.product.uom_id)
         self.assertEqual(physical_report.quantity, 3)
+
+    def test_p3_21_partial_receipt_not_loss(self):
+        self.policy.auto_create_cases = True
+        journey, _, _ = self.route(received=4)
+        self.assertEqual(journey.line_ids.outstanding, 6)
+        self.assertFalse(journey.discrepancy_ids)
+        self.assertEqual(journey.physical_status, 'partially_received')
+
+    def test_p3_55_other_product_receipt_does_not_reopen_case(self):
+        picking = self.env['stock.picking'].create({'picking_type_id': self.wa.int_type_id.id,
+            'location_id': self.wa.lot_stock_id.id, 'location_dest_id': self.company_transit.id})
+        first = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        other_product = self.env['product.product'].create({'name': 'Unrelated product', 'is_storable': True})
+        second = self.completed_move(other_product, self.wa.lot_stock_id, self.company_transit, 5)
+        (first | second).write({'picking_id': picking.id})
+        self.env['stock.move'].create({'company_id': self.a.id, 'product_id': self.product.id,
+            'uom_id': self.product.uom_id.id, 'product_uom_qty': 10, 'location_id': self.company_transit.id,
+            'location_dest_id': self.w2.lot_stock_id.id, 'move_orig_ids': [(6, 0, first.ids)]})._action_confirm(merge=False)
+        journey = self.sync(first)
+        affected = journey.line_ids.filtered(lambda line: line.product_id == self.product)
+        case = self.env['gt.transit.discrepancy'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'line_id': affected.id, 'discrepancy_type': 'shortage',
+            'quantity': 10, 'responsible_id': self.user.id})
+        case = self.prepare(case)
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        previous_revision = journey.source_revision
+        receipt = self.completed_move(other_product, self.company_transit, self.w2.lot_stock_id, 5)
+        receipt.move_orig_ids = second
+        journey.action_refresh()
+        self.assertNotEqual(journey.source_revision, previous_revision)
+        self.assertEqual(case.status, 'resolved')
 
 
 from odoo import fields
