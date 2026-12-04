@@ -60,4 +60,4 @@ Unsupported: cross-company reconciliation, GPS tracking, automatic stock write-o
 
 For recovery questions include the reconciliation reference, selected company, sanitized warning and snapshot timestamps. Send no passwords or private customer attachments to support without an approved process. Contact patelyash.gokul@gmail.com.
 
-Upgrading from the previous application version runs the versioned reporting migration automatically through the standard module upgrade. It preserves original source facts, authorship and modification timestamps while adding reporting dimensions. Keep a verified database and filestore backup before any deployment upgrade. Phase 5 verified this migration against an isolated clone of the prior-phase database.
+This is the initial commercial version; no previously published version is established. Keep a verified database and filestore backup before any module update, and validate populated updates in an isolated database. Earlier development phase versions and reporting migration evidence are preserved for development provenance; they do not establish a supported downgrade into this commercial version.
