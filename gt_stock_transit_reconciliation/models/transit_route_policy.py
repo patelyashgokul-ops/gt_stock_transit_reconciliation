@@ -18,7 +18,7 @@ class Policy(models.Model):
     duration_unit = fields.Selection([('hours', 'Hours'), ('days', 'Days')], default='hours', required=True)
     duration_display = fields.Float(compute='_compute_duration_display', inverse='_inverse_duration_display')
     auto_create_cases = fields.Boolean(default=False)
-    revision = fields.Integer(default=1, readonly=True)
+    revision = fields.Integer(default=1, readonly=True, copy=False)
     _duration_valid = models.Constraint('CHECK(duration_hours > 0 AND warning_hours >= 0 AND warning_hours <= duration_hours)', 'Invalid elapsed duration or warning threshold.')
     _active_route_unique = models.UniqueIndex('(company_id, source_warehouse_id, destination_warehouse_id, transit_location_id) WHERE active')
 

@@ -83,6 +83,8 @@ class Case(models.Model):
     def _authorize(self, manager=False, investigator=False):
         self.ensure_one()
         self.check_access('read')
+        if self.env.su:
+            return
         if not self.env.user.has_group(GROUP + ('manager' if manager else 'user')) or self.company_id not in self.env.companies:
             raise AccessError('Authorized reconciliation role and company are required.')
         if investigator and not self.env.user.has_group(GROUP + 'manager') and (
@@ -134,7 +136,7 @@ class Case(models.Model):
             journey = self.env['gt.transit.reconciliation'].browse(vals.get('reconciliation_id')).exists()
             journey.ensure_one()
             journey.check_access('read')
-            if not self.env.user.has_group(GROUP + 'user') or journey.company_id not in self.env.companies:
+            if not self.env.su and (not self.env.user.has_group(GROUP + 'user') or journey.company_id not in self.env.companies):
                 raise AccessError('Authorized company and reconciliation access required.')
             # Manual creation serializes with automatic detection and damage reporting.
             self.env['gt.transit.engine']._serialize_company(journey.company_id)

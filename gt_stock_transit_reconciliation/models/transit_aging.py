@@ -83,6 +83,10 @@ class Journey(models.Model):
         warning = []
         if len(policy) != 1:
             warning.append('Missing route policy.' if not policy else 'Conflicting active route policies; manager review required.')
+        elif policy.responsible_id and self.responsible_id != policy.responsible_id:
+            # Current operational owner may follow configuration. Historical
+            # commitment owners and assigned investigators remain unchanged.
+            self.sudo().write({'responsible_id': policy.responsible_id.id})
         by_link = {s.link_id.id: s for s in self.policy_snapshot_ids}
         for link in dispatches:
             if link.id not in by_link and len(policy) == 1:
