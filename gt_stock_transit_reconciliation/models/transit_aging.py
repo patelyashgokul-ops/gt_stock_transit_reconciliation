@@ -39,6 +39,7 @@ class Journey(models.Model):
     policy_snapshot_ids = fields.One2many('gt.transit.policy.snapshot', 'reconciliation_id')
     aging_calculated_at = fields.Datetime(readonly=True)
     aging_warning = fields.Text(readonly=True)
+    aging_details = fields.Json(readonly=True, help='Per-product dispatch quantities with proven remaining bounds; no assumed FIFO.')
     latest_dispatch_at = fields.Datetime(readonly=True)
     oldest_outstanding_at = fields.Datetime(readonly=True)
     completion_at = fields.Datetime(readonly=True)
@@ -94,15 +95,53 @@ class Journey(models.Model):
                 by_link[link.id] = snap.with_env(self.env)
         outstanding_links = self.env['gt.transit.move.link']
         exact, uncertain = [], []
+        details = []
         for line in self.line_ids:
             if line.uom_id.compare(line.outstanding, 0) <= 0:
                 continue
             candidates = dispatches.filtered(lambda l: l.line_id == line)
-            outstanding_links |= candidates
-            # A single dispatch establishes its timestamp. A pooled partial receipt
-            # cannot prove which dispatch units remain. No FIFO assignment is made.
-            target = uncertain if line.ambiguous or (len(candidates) > 1 and line.net_received > 0) else exact
-            target.extend(candidates.mapped('movement_at'))
+            capacities = {}
+            for candidate in candidates:
+                capacities[candidate.move_id.id] = capacities.get(candidate.move_id.id, 0) + candidate.normalized_quantity
+            unknown_consumption = 0
+            anomalous = line.ambiguous
+            for link in links.filtered(lambda l: l.line_id == line and l.contribution_type != 'dispatch'):
+                if link.contribution_type == 'dispatch_reversal':
+                    origins = link.move_id.origin_returned_move_id
+                    consumed = link.normalized_quantity
+                else:
+                    receipt = link.move_id.origin_returned_move_id if link.contribution_type == 'receipt_reversal' else link.move_id
+                    origins = receipt.move_orig_ids
+                    consumed = -link.normalized_quantity if link.contribution_type == 'receipt_reversal' else link.normalized_quantity
+                targets = origins.filtered(lambda m: m.id in capacities)
+                if len(origins) == len(targets) == 1:
+                    capacities[targets.id] -= consumed
+                elif len(capacities) == 1:
+                    # A single dispatch timestamp for this identity is sufficient
+                    # even if intermediate staging prevents direct move ancestry.
+                    capacities[next(iter(capacities))] -= consumed
+                else:
+                    unknown_consumption += consumed
+            if unknown_consumption < 0 or any(q < 0 for q in capacities.values()):
+                anomalous = True
+            if line.uom_id.compare(sum(capacities.values()) - unknown_consumption, line.outstanding):
+                anomalous = True
+                warning.append('Outstanding attribution capacities disagree with source totals; review required.')
+            for move_id, capacity in capacities.items():
+                contributions = candidates.filtered(lambda l: l.move_id.id == move_id)
+                stamp = contributions[0].movement_at
+                upper = max(min(capacity, line.outstanding), 0)
+                lower = min(max(capacity - max(unknown_consumption, 0), 0), upper) if not anomalous else 0
+                if upper <= 0:
+                    continue
+                outstanding_links |= contributions
+                target = uncertain if anomalous or line.uom_id.compare(lower, upper) else exact
+                target.append(stamp)
+                if lower > 0 and lower < upper:
+                    exact.append(stamp)
+                details.append({'line': line.id, 'move': move_id, 'dispatch_at': str(stamp),
+                    'remaining_min': lower, 'remaining_max': upper, 'uom': line.uom_id.id,
+                    'confidence': 'exact' if not anomalous and not line.uom_id.compare(lower, upper) else 'uncertain'})
         times = exact + uncertain
         completed = bool(dispatches) and not any(l.outstanding > 0 or l.excess > 0 or l.ambiguous for l in self.line_ids)
         completed_at = max(receipts.mapped('movement_at'), default=False) if completed else False
@@ -123,6 +162,10 @@ class Journey(models.Model):
         expected = min((d for d in deadlines if d), default=False) if deadlines and all(deadlines) else False
         status = deadline_status(reference, deadlines, max((s.warning_hours for s in snaps if s), default=0),
             dispatched=bool(dispatches), uncertain=confidence != 'exact', completed=completed, completion=completed_at)
+        if status == 'possibly_overdue' and not chronology:
+            proven_moves = {d['move'] for d in details if d['remaining_min'] > 0}
+            if any(s and s.link_id.move_id.id in proven_moves and reference > s.expected_at for s in snaps):
+                status = 'overdue'
         if chronology and status == 'overdue':
             status = 'possibly_overdue'
         for s in snaps:
@@ -130,6 +173,7 @@ class Journey(models.Model):
                 s.sudo().write({'ever_overdue': True})
         age = max((elapsed(t, reference) for t in times), default=0)
         vals = {'aging_calculated_at': reference, 'aging_warning': '\n'.join(warning),
+            'aging_details': details,
             'latest_dispatch_at': max(dispatches.mapped('movement_at'), default=False),
             'oldest_outstanding_at': min(times, default=False), 'completion_at': completed_at,
             'age_hours': age, 'youngest_age_hours': min((elapsed(t, reference) for t in times), default=0),

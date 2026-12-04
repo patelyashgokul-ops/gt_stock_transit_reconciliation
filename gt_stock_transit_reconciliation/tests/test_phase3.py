@@ -292,7 +292,7 @@ class TestPhase3(TransitCase):
         case.with_user(self.reviewer).action_approve_resolution()
         revision = case.reconciliation_id.source_revision
         self.policy.warning_hours = 5
-        case.reconciliation_id.action_refresh()
+        case.reconciliation_id.with_user(self.manager).action_refresh()
         self.assertEqual(case.status, 'resolved')
         self.assertEqual(case.reconciliation_id.source_revision, revision)
 
@@ -312,8 +312,9 @@ class TestPhase3(TransitCase):
 
     def test_p3_61_62_case_chatter_activity_company_boundary(self):
         case = self.prepare()
+        protected = [(case, ['name']), (case.evidence_ids, ['description']), (case.activity_ids, ['summary'])]
         self.env['res.users'].browse(self.user.id).write({'company_id': self.b.id, 'company_ids': [(6, 0, [self.b.id])]})
-        for record, names in [(case, ['name']), (case.evidence_ids, ['description']), (case.activity_ids, ['summary'])]:
+        for record, names in protected:
             with self.assertRaises(AccessError):
                 record.with_user(self.user).with_context(allowed_company_ids=[self.b.id]).read(names)
         with self.assertRaises(AccessError):
