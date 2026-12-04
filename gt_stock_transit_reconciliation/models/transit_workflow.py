@@ -527,8 +527,15 @@ class Case(models.Model):
         facts = self._material_facts(self.reconciliation_id, self.line_id)
         references = self.stock_move_ids | self.disposal_move_ids
         references.check_access('read')
-        facts['supporting_stock'] = json.loads(json.dumps(
-            self.env['gt.transit.engine']._snapshot(references), default=str)) if references else []
+        # Compare evidence-bearing facts, excluding downstream graph edges and
+        # display metadata that do not invalidate a completed receipt/correction.
+        facts['supporting_stock'] = [[m.id, m.company_id.id, m.state, m.product_id.id,
+            m.quantity, m.uom_id.id, m.uom_id.factor, m.product_id.uom_id.id,
+            m.location_id.id, m.location_dest_id.id, str(m.date), m.is_scrap,
+            m.origin_returned_move_id.id, m.picking_id.id,
+            [[ml.id, ml.quantity, ml.uom_id.id, ml.uom_id.factor, ml.lot_id.id, ml.owner_id.id,
+              ml.location_id.id, ml.location_dest_id.id] for ml in m.move_line_ids.sorted('id')]]
+            for m in references.sorted('id')]
         return facts
 
     @api.model
