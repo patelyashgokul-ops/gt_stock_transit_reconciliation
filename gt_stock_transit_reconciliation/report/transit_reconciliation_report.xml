@@ -3,7 +3,7 @@
 <template id="financial_report_block">
     <h3>Estimated outstanding stock value</h3>
     <p>Physically outstanding stock at the current company product reference-UoM cost. This is not confirmed financial loss or an accounting valuation. Incomplete source processing may also limit coverage.</p>
-    <table class="table table-sm"><thead><tr><th>Currency</th><th>Known outstanding</th><th>Known overdue subset</th><th>Missing-cost lines</th><th>Uncertain lines</th><th>Ownership exclusions</th><th>Oldest cost check</th></tr></thead><tbody>
+    <p t-if="missing_snapshot_count"><strong>Incomplete snapshot coverage:</strong> <span t-out="missing_snapshot_count"/> outstanding or uncertain lines have no current estimate.</p><table class="table table-sm"><thead><tr><th>Currency</th><th>Known outstanding</th><th>Known overdue subset</th><th>Missing-cost lines</th><th>Uncertain lines</th><th>Ownership exclusions</th><th>Oldest cost check</th></tr></thead><tbody>
         <tr t-foreach="financial_rows" t-as="value"><td t-out="value['currency']"/><td t-out="format_money(value['known_value'], value['currency_id'])"/><td t-out="format_money(value['known_overdue_value'], value['currency_id'])"/><td t-out="value['missing_cost_count']"/><td t-out="value['uncertain_count']"/><td t-out="value['excluded_count']"/><td t-out="value['oldest_checked_at']"/></tr>
     </tbody></table><p><strong>Incomplete estimate warning:</strong> missing cost, uncertain attribution and ownership exclusions are not valued as confirmed zero risk. Cost basis: current company product cost at calculation time.</p>
 </template>
@@ -22,7 +22,7 @@
     <h3>Actual movement dates</h3><table class="table table-sm"><thead><tr><th>Type</th><th>Stock reference</th><th>Completed at (UTC)</th></tr></thead><tbody><tr t-foreach="o.move_link_ids.filtered('active')" t-as="link"><td><span t-field="link.contribution_type"/></td><td><span t-field="link.move_id"/></td><td><span t-field="link.movement_at"/></td></tr></tbody></table>
     <h3>Related investigations</h3><table class="table table-sm"><thead><tr><th>Case</th><th>Type</th><th>Status</th><th>Investigator</th><th>Review required</th></tr></thead><tbody><tr t-foreach="o.discrepancy_ids" t-as="case"><td><span t-field="case.name"/></td><td><span t-field="case.discrepancy_type"/></td><td><span t-field="case.status"/></td><td><span t-field="case.responsible_id"/></td><td><span t-field="case.source_review_required"/></td></tr></tbody></table>
     <p>Aging calculated: <span t-field="o.aging_calculated_at"/> &#183; Last source synchronization: <span t-field="o.last_sync_at"/> &#183; Last successful refresh: <span t-field="o.last_successful_refresh"/></p><p t-field="o.aging_warning"/><p t-field="o.sync_warning"/>
-    <t t-if="include_financial"><t t-set="financial_rows" t-value="financial[o.id]"/><t t-call="gt_stock_transit_reconciliation.financial_report_block"/></t>
+    <t t-if="include_financial"><t t-set="financial_rows" t-value="financial[o.id]"/><t t-set="missing_snapshot_count" t-value="financial_coverage.get(o.id, 0)"/><t t-call="gt_stock_transit_reconciliation.financial_report_block"/></t>
 </div></t></t></t>
 </template>
 </odoo>
