@@ -48,7 +48,7 @@ class Journey(models.Model):
     youngest_age_hours = fields.Float(readonly=True)
     actual_duration_hours = fields.Float(readonly=True)
     remaining_hours = fields.Float(readonly=True)
-    overdue_hours = fields.Float(readonly=True)
+    overdue_hours = fields.Float(readonly=True, help='An oldest-possible bound when the deadline status is uncertain.')
     aging_confidence = fields.Selection([('exact', 'Attributable'), ('mixed', 'Partially attributable'),
         ('uncertain', 'Uncertain bound'), ('unknown', 'Unavailable')], readonly=True)
     aging_bucket = fields.Selection([(x, label) for x, label in [
@@ -150,34 +150,54 @@ class Journey(models.Model):
                     'remaining_min': lower, 'remaining_max': upper, 'uom': line.uom_id.id,
                     'confidence': 'exact' if not anomalous and not line.uom_id.compare(lower, upper) else 'uncertain'})
         times = exact + uncertain
-        completed = bool(dispatches) and not any(l.outstanding > 0 or l.excess > 0 or l.ambiguous for l in self.line_ids)
-        completed_at = max(receipts.mapped('movement_at'), default=False) if completed else False
+        completed = bool(dispatches) and not any(l.outstanding > 0 for l in self.line_ids)
+        completion_events = links.filtered(lambda l: l.contribution_type != 'dispatch')
+        completed_at = max(completion_events.mapped('movement_at'), default=False) if completed else False
         chronology = any(l.movement_at > reference for l in links) or bool(receipts and dispatches and
             min(receipts.mapped('movement_at')) < min(dispatches.mapped('movement_at')))
+        chronology |= any(link.movement_at < origin.date for link in links
+            for origin in (link.move_id.origin_returned_move_id | link.move_id.move_orig_ids)
+            if origin.state == 'done')
         if any(s.dispatch_at != s.link_id.movement_at for s in by_link.values()):
             warning.append('Dispatch timestamp changed after commitment capture; review original snapshot.')
         if chronology:
             warning.append('Future source timestamp or inconsistent dispatch/receipt chronology; review required.')
         confidence = 'mixed' if exact and uncertain else 'uncertain' if uncertain else 'exact' if times or completed else 'unknown'
-        if completed and len(set(dispatches.mapped('movement_at'))) > 1:
+        if completed and (len(set(dispatches.mapped('movement_at'))) > 1 or
+                          any(l.excess > 0 or l.ambiguous for l in self.line_ids)):
             confidence = 'uncertain'
         if chronology:
             confidence = 'uncertain'
         relevant = dispatches if completed else outstanding_links
         snaps = [by_link.get(l.id) for l in relevant]
         deadlines = [s.expected_at if s else False for s in snaps]
+        groups = {}
+        for link, snap in zip(relevant, snaps):
+            groups.setdefault((link.line_id.id, link.move_id.id), []).append(snap)
+        differing_deadlines = len(set(d for d in deadlines if d)) > 1
+        if completed and differing_deadlines:
+            confidence = 'uncertain'
         expected = min((d for d in deadlines if d), default=False) if deadlines and all(deadlines) else False
-        status = deadline_status(reference, deadlines, max((s.warning_hours for s in snaps if s), default=0),
-            dispatched=bool(dispatches), uncertain=confidence != 'exact', completed=completed, completion=completed_at)
-        if status == 'possibly_overdue' and not chronology:
-            proven_moves = {d['move'] for d in details if d['remaining_min'] > 0}
-            if any(s and s.link_id.move_id.id in proven_moves and reference > s.expected_at for s in snaps):
+        deadline_uncertain = confidence != 'exact' or any(
+            len({s.expected_at if s else False for s in group}) > 1 for group in groups.values())
+        status = deadline_status(reference, deadlines, 0, dispatched=bool(dispatches),
+            uncertain=deadline_uncertain, completed=completed, completion=completed_at)
+        if status in ('within', 'approaching'):
+            status = 'approaching' if any(s and reference >= s.expected_at - timedelta(hours=s.warning_hours)
+                                          for s in snaps) else 'within'
+        proven_groups = {(d['line'], d['move']) for d in details if d['remaining_min'] > 0} if not chronology else set()
+        late_groups = {key for key, group in groups.items() if key in proven_groups and
+                       all(s and reference > s.expected_at for s in group)}
+        if not completed:
+            if late_groups:
                 status = 'overdue'
-        if chronology and status == 'overdue':
-            status = 'possibly_overdue'
-        for s in snaps:
-            if s and (completed_at or reference) > s.expected_at and not s.ever_overdue:
-                s.sudo().write({'ever_overdue': True})
+            elif any(s and reference > s.expected_at for s in snaps):
+                status = 'possibly_overdue'
+        # Never label a merely possible delay as proven historical lateness.
+        for key, group in groups.items():
+            if len(group) == 1 and group[0] and not group[0].ever_overdue and (
+                    key in late_groups or (len(snaps) == 1 and status == 'completed_late')):
+                group[0].sudo().write({'ever_overdue': True})
         age = max((elapsed(t, reference) for t in times), default=0)
         vals = {'aging_calculated_at': reference, 'aging_warning': '\n'.join(warning),
             'aging_details': details,
@@ -186,7 +206,8 @@ class Journey(models.Model):
             'age_hours': age, 'youngest_age_hours': min((elapsed(t, reference) for t in times), default=0),
             'actual_duration_hours': elapsed(min(dispatches.mapped('movement_at')), completed_at) if completed_at else 0,
             'remaining_hours': (expected - reference).total_seconds() / 3600 if expected and not completed else 0,
-            'overdue_hours': elapsed(expected, completed_at or reference) if expected else 0,
+            'overdue_hours': max((elapsed(max(s.expected_at for s in groups[key]), reference) for key in late_groups), default=0)
+                if late_groups else elapsed(expected, completed_at or reference) if expected else 0,
             'aging_confidence': confidence, 'aging_bucket': bucket(age if times else None, confidence != 'exact'),
             'expected_arrival_at': expected, 'deadline_status': status}
         self.sudo().write(vals)

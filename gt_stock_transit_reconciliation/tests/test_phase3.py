@@ -156,6 +156,7 @@ class TestPhase3(TransitCase):
         self.assertEqual(journey.aging_confidence, 'uncertain')
         self.assertEqual(journey.aging_bucket, 'unknown')
         self.assertEqual(journey.deadline_status, 'possibly_overdue')
+        self.assertFalse(any(journey.policy_snapshot_ids.mapped('ever_overdue')))
         self.assertGreater(journey.age_hours, journey.youngest_age_hours)
         journey._refresh_aging(dispatch.date - timedelta(hours=1))
         self.assertIn('Future', journey.aging_warning)
@@ -411,6 +412,7 @@ class TestPhase3(TransitCase):
         receipt.move_orig_ids = dispatch
         journey = self.sync(dispatch)
         self.assertIn('excess_receipt', journey.discrepancy_ids.mapped('discrepancy_type'))
+        self.assertEqual(journey.deadline_status, 'completion_uncertain')
 
     def test_p3_27_quantities_change_same_finding_case(self):
         self.policy.auto_create_cases = True
@@ -496,6 +498,11 @@ class TestPhase3(TransitCase):
         returned = self.completed_move(self.product, self.company_transit, self.wa.lot_stock_id, 10)
         returned.origin_returned_move_id = dispatch
         journey.action_refresh()
+        journey._refresh_aging(returned.date + timedelta(hours=100))
+        self.assertEqual(journey.completion_at, returned.date)
+        duration = journey.actual_duration_hours
+        journey._refresh_aging(returned.date + timedelta(hours=200))
+        self.assertEqual(journey.actual_duration_hours, duration)
         case = self.prepare(case, 0, 'returned_to_source')
         case.write({'stock_move_ids': [(6, 0, returned.ids)]})
         case.action_submit_resolution()
