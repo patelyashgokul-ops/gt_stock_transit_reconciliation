@@ -635,6 +635,19 @@ class TestPhase4(TransitCase):
         self.assertEqual(len(run.result_ids), 2)
         self.assertFalse(run.counter_warning)
 
+    def test_p4_new_cycle_uses_current_retry_policy(self):
+        d, r = self.route()
+        self.sync(d)
+        self.cfg.write({'max_attempts': 1})
+        job = self.request(d)
+        self.assertEqual(job.max_attempts, 1)
+        with patch.object(type(self.service.env['gt.transit.engine']), '_sync_moves', side_effect=RuntimeError('controlled')):
+            self.process()
+        self.assertEqual(job.state, 'failed')
+        self.cfg.write({'max_attempts': 2})
+        job.action_retry()
+        self.assertEqual(job.max_attempts, 2)
+
     def test_p4_24_35_historical_unmatched_business_result(self):
         d = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
         wizard = self.wizard(destination_warehouse_id=False)

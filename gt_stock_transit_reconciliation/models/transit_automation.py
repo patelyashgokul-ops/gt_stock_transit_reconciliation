@@ -136,7 +136,8 @@ class Job(models.Model):
                     if job.state in ('completed', 'cancelled') or trigger in ('manual', 'historical'):
                         vals.update(trigger=trigger, requested_by=(requester or self.env.user).id)
                     if job.state in ('completed', 'cancelled'):
-                        vals.update(state='pending', attempts=0, next_at=now, error_summary=False)
+                        vals.update(state='pending', attempts=0, next_at=now, error_summary=False,
+                            max_attempts=cfg.max_attempts if cfg else 3)
                     # A failed work item requires explicit recovery; repeated polling cannot reset retries.
                     job.sudo().write(vals)
                 else:
@@ -154,8 +155,9 @@ class Job(models.Model):
             job.invalidate_recordset()
             if job.state != 'failed' or not job.move_id:
                 raise UserError('Only failed work with an available source can be retried.')
+            cfg = self.env['gt.transit.automation.config'].search([('company_id', '=', job.company_id.id)], limit=1)
             job.sudo().write({'state': 'pending', 'attempts': 0, 'next_at': fields.Datetime.now(), 'error_summary': False,
-                'requested_by': self.env.uid, 'trigger': 'manual'})
+                'requested_by': self.env.uid, 'trigger': 'manual', 'max_attempts': cfg.max_attempts if cfg else 3})
         return True
 
     def action_cancel(self):
