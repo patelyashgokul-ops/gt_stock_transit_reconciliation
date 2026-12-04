@@ -9,13 +9,16 @@ from .reconciliation_engine import digest
 class MatchWizard(models.TransientModel):
     _name = 'gt.transit.match.wizard'
     _description = 'Review a source movement allocation'
-    _server_fields = {'preview_revision', 'preview', 'product_id', 'lot_id', 'owner_id', 'uom_id', 'actual_quantity', 'company_id'}
+    _server_fields = {'preview_revision', 'preview', 'product_id', 'lot_id', 'owner_id', 'uom_id', 'actual_quantity', 'company_id', 'transit_location_id', 'source_capacity', 'allocated_quantity', 'available_quantity'}
     reconciliation_id = fields.Many2one('gt.transit.reconciliation', required=True)
     company_id = fields.Many2one(related='reconciliation_id.company_id', store=True)
-    move_line_id = fields.Many2one('stock.move.line', required=True)
+    transit_location_id = fields.Many2one(related='reconciliation_id.transit_location_id')
+    move_line_id = fields.Many2one('stock.move.line', required=True,
+        domain="[('state','=','done'),('company_id','=',company_id),'|',('location_id','=',transit_location_id),('location_dest_id','=',transit_location_id)]")
     quantity = fields.Float(required=True, string='Allocate in product reference UoM')
     justification = fields.Text(required=True)
-    revoke_link_id = fields.Many2one('gt.transit.move.link', string='Allocation to revoke')
+    revoke_link_id = fields.Many2one('gt.transit.move.link', string='Allocation to revoke',
+        domain="[('reconciliation_id','=',reconciliation_id),('move_line_id','=',move_line_id),('attribution_method','=','manual')]")
     preview_revision = fields.Char(readonly=True)
     preview = fields.Text(readonly=True)
     product_id = fields.Many2one(related='move_line_id.product_id')
@@ -23,6 +26,22 @@ class MatchWizard(models.TransientModel):
     owner_id = fields.Many2one(related='move_line_id.owner_id')
     uom_id = fields.Many2one(related='move_line_id.uom_id')
     actual_quantity = fields.Float(related='move_line_id.quantity')
+    source_capacity = fields.Float(compute='_compute_capacity', string='Actual reference quantity')
+    allocated_quantity = fields.Float(compute='_compute_capacity')
+    available_quantity = fields.Float(compute='_compute_capacity')
+
+    @api.depends('move_line_id', 'reconciliation_id')
+    def _compute_capacity(self):
+        for wizard in self:
+            wizard.source_capacity = wizard.allocated_quantity = wizard.available_quantity = 0
+            if not wizard.move_line_id or not wizard.reconciliation_id:
+                continue
+            engine = wizard.env['gt.transit.engine']
+            engine._authorize(wizard.reconciliation_id.company_id, wizard.move_line_id)
+            capacity = engine._quantity(wizard.move_line_id)
+            links = wizard.env['gt.transit.move.link'].sudo().search([('move_line_id', '=', wizard.move_line_id.id)])
+            allocated = sum(links.mapped('normalized_quantity'))
+            wizard.source_capacity, wizard.allocated_quantity, wizard.available_quantity = capacity, allocated, capacity-allocated
 
     @api.model_create_multi
     def create(self, vals_list):
@@ -99,7 +118,7 @@ class MatchWizard(models.TransientModel):
             'Source capacity: %s; allocated: %s; available: %s.\nIdentity: product %s, lot/serial %s, owner %s.\nExpected net dispatch: %s; net receipt: %s; outstanding: %s; excess: %s.\nRevocation: %s.' %
             (capacity, allocated, capacity-allocated, self.product_id.display_name, self.lot_id.display_name,
              self.owner_id.display_name, dispatched, received, max(dispatched-received, 0), max(received-dispatched, 0), bool(self.revoke_link_id))})
-        return {'type': 'ir.actions.act_window', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
+        return {'type': 'ir.actions.act_window', 'name': 'Review Movement Attribution', 'res_model': self._name, 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
 
     def action_confirm(self):
         self.ensure_one()

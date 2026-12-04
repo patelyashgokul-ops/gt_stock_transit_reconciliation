@@ -259,6 +259,13 @@ class Engine(models.AbstractModel):
             dispatches = moves.filtered(lambda m: self._boundary(m) == 'dispatch' and not m.origin_returned_move_id)
             graph_anchors = sorted(set(self._anchor(m) for m in dispatches))
             receipt_anchor = journey and journey.identity_key.startswith('receipt:')
+            if receipt_anchor:
+                established = {self._anchor(link.move_id) for link in journey.move_link_ids
+                               if link.contribution_type == 'dispatch'}
+                if established:
+                    dispatches = dispatches.filtered(lambda move: self._anchor(move) in established)
+                elif len(graph_anchors) > 1:
+                    dispatches = self.env['stock.move']
             if journey and not receipt_anchor:
                 dispatches = dispatches.filtered(lambda m: self._anchor(m) == journey.identity_key)
             if not dispatches:
@@ -327,6 +334,8 @@ class Engine(models.AbstractModel):
             location = m.location_id if kind == 'dispatch' else m.location_dest_id
             transit_end = m.location_dest_id if kind == 'dispatch' else m.location_id
             if transit_end != transit:
+                if kind == 'dispatch' and m in dispatches:
+                    finding('ambiguous_attribution', m.id, 'uncertain', 'The anchored shipment crosses multiple transit boundaries; additional stock remains unallocated.')
                 continue
             wh = self._warehouse(location, journey.company_id)
             if len(wh) != 1:
@@ -524,6 +533,9 @@ class Engine(models.AbstractModel):
         status = ('unmatched' if uncertain else 'difference_detected' if difference else
             'partially_received' if has_receipt and outstanding else 'in_transit' if has_dispatch and not has_receipt and outstanding else
             'matched' if has_dispatch else 'cancelled_before_dispatch' if all(m.state == 'cancel' for m in dispatches) else 'pending_dispatch')
+        actual_boundaries = moves.filtered(lambda m: m.state == 'done' and self._boundary(m) and not m.product_id.uom_id.is_zero(m.quantity_product_uom))
+        if dispatches and not actual_boundaries:
+            status = 'cancelled_before_dispatch' if all(m.state == 'cancel' for m in dispatches) else 'pending_dispatch'
         for line in journey.line_ids:
             line.sudo().write({'ambiguous': uncertain or line.net_dispatched < 0 or line.net_received < 0,
                 'matching_status': 'unmatched' if uncertain else 'difference' if line.uom_id.compare(line.net_dispatched, line.net_received) or difference else 'matched'})
@@ -566,7 +578,7 @@ class Reconciliation(models.Model):
     def action_manual_match(self):
         self.ensure_one()
         self.env['gt.transit.engine']._authorize(self.company_id, self)
-        return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.match.wizard',
+        return {'type': 'ir.actions.act_window', 'name': 'Review Movement Attribution', 'res_model': 'gt.transit.match.wizard',
             'view_mode': 'form', 'target': 'new', 'context': {'default_reconciliation_id': self.id}}
 
     def action_dispatch_pickings(self):

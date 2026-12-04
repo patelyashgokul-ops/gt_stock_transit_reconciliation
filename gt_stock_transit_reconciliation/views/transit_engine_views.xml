@@ -6,9 +6,11 @@
       <form string="Review Movement Attribution">
         <group>
           <field name="reconciliation_id"/>
+          <field name="company_id" invisible="1"/><field name="transit_location_id" invisible="1"/>
           <field name="move_line_id"/>
           <field name="product_id"/><field name="lot_id"/><field name="owner_id"/>
           <field name="uom_id"/><field name="actual_quantity"/>
+          <field name="source_capacity"/><field name="allocated_quantity"/><field name="available_quantity"/>
           <field name="quantity"/><field name="justification"/>
           <field name="revoke_link_id"/>
           <field name="preview_revision" invisible="1"/><field name="preview"/>

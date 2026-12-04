@@ -1,6 +1,6 @@
 """Adversarial business cases supplementing the Phase 1 stock fixtures."""
 from odoo import Command
-from odoo.exceptions import ValidationError
+from odoo.exceptions import AccessError, ValidationError
 from .common import TransitCase
 
 
@@ -126,6 +126,38 @@ class TestEngineEdgeCases(TransitCase):
         self.assertEqual(journey.physical_status, 'partially_received')
         self.assertFalse(journey.move_link_ids.acting_manager_id)
 
+    def test_pending_and_cancelled_without_physical_dispatch(self):
+        dispatch = self.env['stock.move'].create({'company_id':self.a.id, 'product_id':self.product.id,
+            'uom_id':self.product.uom_id.id,'product_uom_qty':10,
+            'location_id':self.wa.lot_stock_id.id,'location_dest_id':self.company_transit.id})
+        self.planned_receipt(dispatch)
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status,'pending_dispatch')
+        self.assertFalse(journey.move_link_ids)
+        dispatch._action_cancel()
+        journey.action_refresh()
+        self.assertEqual(journey.physical_status,'cancelled_before_dispatch')
+        self.assertFalse(journey.move_link_ids)
+
+    def test_incompatible_source_uom_is_a_finding(self):
+        dispatch, receipt = self.pair()
+        unrelated = self.env['uom.uom'].create({'name':'Unrelated source dimension'})
+        self.env.flush_all()
+        # Legacy-data anomaly: current stock UI offers compatible product units.
+        self.env.cr.execute('UPDATE stock_move_line SET uom_id=%s WHERE move_id=%s',[unrelated.id,dispatch.id])
+        self.env.invalidate_all(flush=False)
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status,'unmatched')
+        self.assertIn('invalid_uom_or_quantity',journey.finding_ids.mapped('code'))
+
+    def test_partial_lot_receipt_is_normally_in_transit(self):
+        lot = self.env['stock.lot'].create({'name':'PARTIAL-LOT','product_id':self.lot_product.id,'company_id':self.a.id})
+        dispatch, receipt = self.pair(10,6,self.lot_product,lot)
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status,'partially_received')
+        self.assertEqual(journey.line_ids.outstanding,4)
+        self.assertEqual(set(journey.finding_ids.mapped('severity')),{'pending'})
+
     def test_orphan_receipt_preserves_anchor_when_dispatch_is_linked(self):
         receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
         journey = self.sync(receipt)
@@ -221,3 +253,65 @@ class TestEngineEdgeCases(TransitCase):
         self.assertEqual(journey.physical_status, 'in_transit')
         self.assertEqual(journey.line_ids.outstanding, 10)
         self.assertNotIn('cancelled_receipt_shortage', journey.finding_ids.mapped('code'))
+
+    def test_same_shipment_multiple_transit_boundaries_require_review(self):
+        dispatch, receipt = self.pair()
+        other_transit = self.env['stock.location'].create({'name': 'Additional boundary',
+            'usage': 'transit', 'company_id': self.a.id})
+        extra = self.completed_move(self.product, self.wa.lot_stock_id, other_transit, 5)
+        extra_receipt = self.completed_move(self.product, other_transit, self.w2.lot_stock_id, 5)
+        extra_receipt.move_orig_ids = extra
+        picking = self.env['stock.picking'].create({'company_id': self.a.id,
+            'picking_type_id': self.wa.int_type_id.id, 'location_id': self.wa.lot_stock_id.id,
+            'location_dest_id': self.company_transit.id})
+        (dispatch | extra).picking_id = picking
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status, 'unmatched')
+        # Native picking assignment can align move-level destinations while
+        # the actual completed lines retain their different transit boundary.
+        # Either representation must preserve an explicit attribution warning.
+        self.assertTrue(journey.finding_ids.filtered(lambda finding: finding.severity == 'uncertain'))
+        self.assertIn(extra, journey.source_move_ids)
+
+    def test_explicit_manual_partitions_reconcile_only_after_full_allocation(self):
+        first = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 6)
+        second = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 4)
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        self.env['gt.transit.route.policy'].create({'name': 'Reviewed partition route', 'company_id': self.a.id,
+            'source_warehouse_id': self.wa.id, 'destination_warehouse_id': self.w2.id,
+            'transit_location_id': self.company_transit.id, 'duration_hours': 4})
+        first_journey, second_journey = self.sync(first), self.sync(second)
+        for journey, quantity in [(first_journey, 6), (second_journey, 4)]:
+            wizard = self.wizard(journey, receipt, quantity)
+            wizard.action_preview()
+            wizard.action_confirm()
+        first_journey.with_user(self.manager).action_refresh()
+        self.assertEqual(first_journey.physical_status, 'matched')
+        self.assertEqual(second_journey.physical_status, 'matched')
+        allocations = self.env['gt.transit.move.link'].search([('move_line_id', '=', receipt.move_line_ids.id)])
+        self.assertEqual(sum(allocations.mapped('normalized_quantity')), 10)
+
+    def test_foreign_company_findings_and_manual_sources_are_inaccessible(self):
+        warehouses = self.env['stock.warehouse'].create([
+            {'name': 'Edge private B source', 'code': 'EB1', 'company_id': self.b.id},
+            {'name': 'Edge private B destination', 'code': 'EB2', 'company_id': self.b.id}])
+        foreign = self.env['gt.transit.reconciliation'].sudo().create({
+            'company_id': self.b.id, 'identity_key': 'edge-foreign',
+            'source_warehouse_id': warehouses[0].id, 'destination_warehouse_id': warehouses[1].id,
+            'transit_location_id': self.company_b_transit.id})
+        finding = self.env['gt.transit.finding'].sudo().create({'reconciliation_id': foreign.id,
+            'key': 'private-edge', 'code': 'excess_receipt', 'severity': 'difference', 'detail': 'Private company evidence'})
+        with self.assertRaises(AccessError):
+            finding.with_user(self.manager).read(['detail'])
+        self.assertFalse(self.env['gt.transit.finding'].with_user(self.manager).search([('id', '=', finding.id)]))
+        self.assertTrue(finding.with_user(self.multi_user).with_context(
+            allowed_company_ids=[self.a.id, self.b.id]).read(['detail']))
+        dispatch, receipt, journey = self.unlinked()
+        private_move = self.completed_move(self.product, warehouses[0].lot_stock_id, self.location,
+                                           1, company=self.b)
+        wizard = self.env['gt.transit.match.wizard'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'move_line_id': private_move.move_line_ids.id,
+            'quantity': 1, 'justification': 'Invalid foreign source attempt'})
+        with self.assertRaises(AccessError):
+            wizard.action_preview()
+        self.assertFalse(journey.move_link_ids.filtered(lambda link: link.attribution_method == 'manual'))
