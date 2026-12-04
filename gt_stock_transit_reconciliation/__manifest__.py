@@ -32,4 +32,4 @@
      'gt_stock_transit_reconciliation/static/src/dashboard/transit_dashboard.js',
      'gt_stock_transit_reconciliation/static/src/dashboard/transit_dashboard.xml',
      'gt_stock_transit_reconciliation/static/src/dashboard/transit_dashboard.scss'],
-     'web.assets_unit_tests': ['gt_stock_transit_reconciliation/static/src/tests/dashboard_tests.js']}}
+     'web.assets_unit_tests': ['gt_stock_transit_reconciliation/static/src/tests/dashboard.test.js']}}
