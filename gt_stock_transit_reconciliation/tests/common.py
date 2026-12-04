@@ -4,9 +4,15 @@ class TransitCase(TransactionCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.a = cls.env.company
+        if getattr(cls, 'isolated_company', False):
+            cls.a = cls.env['res.company'].create({'name': 'Isolated transit test company'})
+            cls.env = cls.a.with_context(allowed_company_ids=cls.a.ids).with_company(cls.a).env
+        else:
+            cls.a = cls.env.company
         cls.b = cls.env['res.company'].create({'name':'Transit B'})
         cls.wa = cls.env['stock.warehouse'].search([('company_id','=',cls.a.id)],limit=1)
+        if not cls.wa:
+            cls.wa = cls.env['stock.warehouse'].create({'name': 'Isolated source warehouse', 'code': 'TA1', 'company_id': cls.a.id})
         cls.w2 = cls.env['stock.warehouse'].create({'name':'A2','code':'TA2','company_id':cls.a.id})
         cls.location = cls.env['stock.location'].create({'name':'Shared transit','usage':'transit','company_id':False})
         cls.company_transit = cls.env['stock.location'].create({'name':'Company A Transit','usage':'transit','company_id':cls.a.id})

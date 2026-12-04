@@ -10,6 +10,7 @@ from odoo.tests.common import new_test_user
 
 
 class TestPhase4(TransitCase):
+    isolated_company = True
     picking = TestBackorders.picking
     complete = TestBackorders.complete
     @classmethod
@@ -586,6 +587,7 @@ class TestPhase4(TransitCase):
 
 
 class TestPhase4Approval(TransitCase):
+    isolated_company = True
     route = TestPhase3.route
     sync = TestPhase3.sync
     case = TestPhase3.case
