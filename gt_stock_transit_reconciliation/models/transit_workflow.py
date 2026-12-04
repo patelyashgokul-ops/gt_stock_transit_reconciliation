@@ -10,6 +10,10 @@ GROUP = 'gt_stock_transit_reconciliation.group_'
 RESOLUTIONS = [(x, x.replace('_', ' ').title()) for x in [
     'received_later', 'returned_to_source', 'documentation_correction', 'confirmed_damage',
     'confirmed_loss', 'matching_correction', 'administrative_acknowledgment', 'other']]
+REVIEW_TYPES = {'overdue_transit', 'missing_movement_linkage', 'ambiguous_movement_attribution',
+                'owner_mismatch', 'invalid_reversal', 'inconsistent_source_quantity'}
+SOURCE_TYPES = {'shortage', 'excess_receipt', 'missing_lot', 'unexpected_lot', 'missing_serial', 'unexpected_serial'}
+SCOPES = [('source', 'Recorded stock difference'), ('condition', 'Manually reported condition'), ('review', 'Nonquantity review')]
 
 
 class Proposal(models.Model):
@@ -29,6 +33,10 @@ class Proposal(models.Model):
     reviewed_at = fields.Datetime()
     review_notes = fields.Text()
     approved_quantity = fields.Float()
+    reaffirmed_quantity = fields.Float(readonly=True)
+    validity = fields.Selection([('pending', 'Pending'), ('current', 'Current'), ('superseded', 'Superseded'),
+                                 ('legacy', 'Legacy validity not captured')], default='legacy', required=True, readonly=True)
+    superseded_at = fields.Datetime(readonly=True)
 
 
 class Journey(models.Model):
@@ -57,6 +65,12 @@ class Case(models.Model):
     resolution_type = fields.Selection(RESOLUTIONS)
     proposed_quantity = fields.Float()
     approved_quantity = fields.Float(readonly=True, help='Historical administrative allocations; never deducted from physical stock.')
+    active_approved_quantity = fields.Float(readonly=True, string='Current approval on this case')
+    allocation_pool = fields.Char(readonly=True)
+    scope_kind = fields.Selection(SCOPES, default='review', required=True)
+    manual_scope_quantity = fields.Float(readonly=True, string='Current reported scope')
+    scope_initialized = fields.Boolean(default=False, readonly=True)
+    legacy_report = fields.Boolean(readonly=True, help='Original detection source facts were not captured by the earlier module version.')
     source_review_required = fields.Boolean(readonly=True, help='Earlier allocations remain historical until the changed source facts are reviewed.')
     remaining_quantity = fields.Float(compute='_compute_quantities')
     actual_outstanding = fields.Float(related='line_id.outstanding', readonly=True)
@@ -79,10 +93,82 @@ class Case(models.Model):
     late_receipt_review = fields.Boolean(readonly=True, index=True)
     _finding_case_unique = models.UniqueIndex('(reconciliation_id, finding_key) WHERE finding_key IS NOT NULL')
 
-    @api.depends('quantity', 'approved_quantity', 'source_review_required')
+    @api.depends('quantity', 'active_approved_quantity', 'source_review_required', 'scope_kind')
     def _compute_quantities(self):
         for case in self:
-            case.remaining_quantity = case.quantity if case.source_review_required else max(case.quantity - case.approved_quantity, 0)
+            case.remaining_quantity = max(case.quantity - case.active_approved_quantity, 0) if case.scope_kind != 'review' else 0
+
+    def init(self):
+        super().init()
+        # One-time initialization preserves pre-Phase-3 report quantities. No
+        # original source revision, evidence or approval is fabricated.
+        self.env.cr.execute('''UPDATE gt_transit_discrepancy SET
+            original_quantity=CASE WHEN original_facts IS NULL THEN quantity ELSE original_quantity END,
+            manual_scope_quantity=CASE WHEN discrepancy_type IN ('damage','other') THEN quantity
+                WHEN original_facts IS NULL THEN quantity ELSE original_quantity END,
+            scope_kind=CASE WHEN discrepancy_type IN ('overdue_transit','missing_movement_linkage',
+                'ambiguous_movement_attribution','owner_mismatch','invalid_reversal','inconsistent_source_quantity') THEN 'review'
+                WHEN discrepancy_type='damage' OR (discrepancy_type='other' AND quantity>0) THEN 'condition'
+                WHEN discrepancy_type='other' THEN 'review' ELSE 'source' END,
+            active_approved_quantity=CASE WHEN source_review_required THEN 0 ELSE LEAST(COALESCE(approved_quantity,0),quantity) END,
+            legacy_report=(original_facts IS NULL), scope_initialized=TRUE
+            WHERE scope_initialized IS NOT TRUE''')
+
+    @api.model
+    def _default_scope(self, kind, quantity):
+        return 'review' if kind in REVIEW_TYPES or (kind == 'other' and not quantity) else 'condition' if kind in ('damage', 'other') else 'source'
+
+    @api.onchange('discrepancy_type', 'quantity')
+    def _onchange_report_scope(self):
+        if not self._origin:
+            self.scope_kind = self._default_scope(self.discrepancy_type, self.quantity)
+
+    def _pool_name(self):
+        return 'stock' if self.scope_kind == 'source' else 'condition:' + self.discrepancy_type if self.scope_kind == 'condition' else 'review'
+
+    def _pool_others(self):
+        return self.search([('reconciliation_id', '=', self.reconciliation_id.id), ('line_id', '=', self.line_id.id),
+            ('allocation_pool', '=', self._pool_name()), ('active_approved_quantity', '>', 0), ('id', '!=', self.id)]) if self.line_id else self.browse()
+
+    def _pool_capacity(self):
+        if self.scope_kind == 'source':
+            return max(self.line_id.outstanding, self.line_id.excess)
+        return self.quantity
+
+    def _scope_move_ids(self):
+        links = self.reconciliation_id.move_link_ids.filtered(lambda link: link.active and link.line_id == self.line_id)
+        if self.scope_kind == 'source' and self.line_id.outstanding > 0:
+            return sorted({row['move'] for row in self.reconciliation_id.aging_details or []
+                           if row['line'] == self.line_id.id and row['remaining_max'] > 0})
+        if self.scope_kind == 'source':
+            return links.filtered(lambda link: link.contribution_type == 'receipt').move_id.ids if self.line_id.excess else []
+        return links.move_id.ids
+
+    def _reaffirm_quantity(self, proposed):
+        if not self.source_review_required or not self.quantity:
+            return 0
+        current_ids = set(self._scope_move_ids())
+        historical = self.proposal_ids.filtered(lambda p: p.decision == 'approved' and
+            p.snapshot.get('allocation_pool', 'stock') == self._pool_name())
+        eligible = historical.filtered(lambda p: current_ids.intersection(p.snapshot.get('scope_move_ids') or
+            [row[1] for row in p.snapshot.get('facts', {}).get('links', []) if row[4] == 'dispatch']))
+        covered_ids = set().union(*(set(p.snapshot.get('scope_move_ids') or [row[1] for row in p.snapshot.get('facts', {}).get('links', [])
+            if row[4] == 'dispatch']) for p in eligible)) if eligible else set()
+        covered_capacity = self.quantity
+        if self.scope_kind == 'source' and self.line_id.outstanding > 0:
+            covered_capacity = sum(row['remaining_max'] for row in self.reconciliation_id.aging_details or []
+                if row['line'] == self.line_id.id and row['move'] in covered_ids)
+        available = sum(p.approved_quantity for p in eligible)
+        pool_free = self._pool_capacity() - sum(self._pool_others().mapped('active_approved_quantity')) - self.active_approved_quantity - proposed
+        return max(min(available, covered_capacity, self.quantity - self.active_approved_quantity - proposed, pool_free), 0)
+
+    def _invalidate_allocations(self, explanation):
+        if self.active_approved_quantity:
+            previous = self.active_approved_quantity
+            self._set({'active_approved_quantity': 0})
+            self._event('administrative_allocation_invalidated', explanation, previous, 0)
+        current = self.proposal_ids.filtered(lambda p: p.decision == 'approved' and p.validity in ('current', 'legacy'))
+        current.sudo().write({'validity': 'superseded', 'superseded_at': fields.Datetime.now()})
 
     def _authorize(self, manager=False, investigator=False):
         self.ensure_one()
