@@ -113,7 +113,14 @@ class MatchWizard(models.TransientModel):
         engine._sync_moves(journey.anchor_move_id | journey.source_move_ids | journey.move_link_ids.move_id, journey)
         revision, kind, capacity, allocated = self._facts()
         line = self.reconciliation_id.line_ids.filtered(lambda l: l.product_id == self.product_id and l.lot_id == self.lot_id and l.owner_id == self.owner_id)
-        change = -self.revoke_link_id.normalized_quantity if self.revoke_link_id else self.quantity
+        change = self.quantity
+        if self.revoke_link_id:
+            graph = engine._graph(journey.anchor_move_id | journey.source_move_ids | journey.move_link_ids.move_id, journey.company_id)
+            dispatches = graph.filtered(lambda m: engine._boundary(m) == 'dispatch' and not m.origin_returned_move_id and
+                (journey.identity_key.startswith('receipt:') or engine._anchor(m) == journey.identity_key))
+            current, _accepted = engine._attribute(journey, graph, dispatches,
+                journey.move_link_ids.filtered(lambda l: l.attribution_method == 'manual'), lambda *args: None)
+            change = -sum(c[2] for c in current if c[4] and c[4] == self.revoke_link_id)
         dispatched = sum(line.mapped('net_dispatched')) + (change if kind == 'dispatch' else 0)
         received = sum(line.mapped('net_received')) + (change if kind == 'receipt' else 0)
         self.sudo().write({'preview_revision': revision, 'preview':
