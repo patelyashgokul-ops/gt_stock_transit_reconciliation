@@ -29,6 +29,7 @@ class PolicySnapshot(models.Model):
     captured_at = fields.Datetime(required=True)
     dispatch_at = fields.Datetime(required=True)
     expected_at = fields.Datetime(required=True, index=True)
+    original_expected_at = fields.Datetime(readonly=True)
     historical_review = fields.Boolean()
     ever_overdue = fields.Boolean(readonly=True)
     _link_unique = models.Constraint('UNIQUE(link_id)', 'One original commitment per dispatch contribution.')
@@ -91,7 +92,8 @@ class Journey(models.Model):
                     'warning_hours': policy.warning_hours, 'responsible_id': policy.responsible_id.id,
                     'captured_at': reference, 'dispatch_at': link.movement_at,
                     'expected_at': link.movement_at + timedelta(hours=policy.duration_hours),
-                    'historical_review': policy.create_date > link.movement_at})
+                    'original_expected_at': link.movement_at + timedelta(hours=policy.duration_hours),
+                    'historical_review': policy.write_date > link.movement_at})
                 by_link[link.id] = snap.with_env(self.env)
         outstanding_links = self.env['gt.transit.move.link']
         exact, uncertain = [], []

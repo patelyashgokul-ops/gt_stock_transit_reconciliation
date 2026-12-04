@@ -46,7 +46,7 @@ class Evidence(models.Model):
             attachment.check_access('read')
             vals.update(uploaded_by=self.env.uid, uploaded_at=fields.Datetime.now(), checksum=attachment.checksum,
                         revision=1, active=True)
-            record = super(Evidence, self.with_context({})).create(vals)
+            record = super(Evidence, self.with_context({}, allowed_company_ids=self.env.companies.ids)).create(vals)
             record._validate_accessible()
             case._set({'case_revision': case.case_revision + 1})
             case._event('evidence_added', 'Evidence metadata and checksum captured.', current={'evidence': record.id, 'revision': 1})
@@ -100,6 +100,9 @@ class Attachment(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
+            if 'res_model' not in vals and self.env.context.get('default_res_model') == 'gt.transit.discrepancy':
+                vals['res_model'] = 'gt.transit.discrepancy'
+                vals.setdefault('res_id', self.env.context.get('default_res_id'))
             if vals.get('res_model') == 'gt.transit.discrepancy' and vals.get('res_id'):
                 case = self.env['gt.transit.discrepancy'].browse(vals['res_id'])
                 case._authorize(investigator=True)
@@ -107,6 +110,8 @@ class Attachment(models.Model):
                 if case.status in ('pending_approval', 'resolved') or vals.get('public') or vals.get('access_token'):
                     raise AccessError('Withdraw or reopen before uploading private evidence.')
                 vals['company_id'] = case.company_id.id
+                vals['public'] = False
+                vals['access_token'] = False
         return super().create(vals_list)
 
     def write(self, vals):

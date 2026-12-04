@@ -196,6 +196,8 @@ class Case(models.Model):
                 raise ValidationError('Quantity must be finite, nonnegative, and have a reference UoM.')
             if case.line_id and case.uom_id and case.uom_id != case.line_id.uom_id:
                 raise ValidationError('Use the affected product reference UoM.')
+            if case.uom_id and not math.isclose(case.quantity, case.uom_id.round(case.quantity), abs_tol=1e-9, rel_tol=1e-9):
+                raise ValidationError('Reported quantity must comply with the reference UoM precision.')
             if case.reason_id.discrepancy_type and case.reason_id.discrepancy_type != case.discrepancy_type:
                 raise ValidationError('Reason is not applicable to this discrepancy type.')
 
@@ -275,6 +277,8 @@ class Case(models.Model):
         quantity = self.proposed_quantity
         if not math.isfinite(quantity) or quantity < 0:
             raise ValidationError('Proposed quantity must be finite and nonnegative.')
+        if self.uom_id and not math.isclose(quantity, self.uom_id.round(quantity), abs_tol=1e-9, rel_tol=1e-9):
+            raise ValidationError('Proposed quantity must comply with the reference UoM precision.')
         if self.quantity:
             if not self.line_id or quantity <= 0 or self.uom_id.compare(quantity, self.remaining_quantity) > 0:
                 raise ValidationError('Proposed allocation must be positive and within the unresolved affected quantity.')
