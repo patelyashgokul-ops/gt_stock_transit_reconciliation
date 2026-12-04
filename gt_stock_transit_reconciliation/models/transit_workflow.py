@@ -225,13 +225,16 @@ class Case(models.Model):
         self._set({'status': target, 'case_revision': self.case_revision + 1})
         self._event(event, explanation, old, target)
 
-    def action_assign_investigator(self, user_id=None):
+    def action_assign_investigator(self, user_id=None, expected_revision=None):
         self._authorize(manager=True)
         if user_id is None:
             return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.case.review.wizard', 'view_mode': 'form',
-                    'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'assign'}}
+                    'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'assign',
+                        'default_case_revision': self.case_revision}}
         with self.env.cr.savepoint():
             self._lock_workflow()
+            if expected_revision is not None and self.case_revision != expected_revision:
+                raise UserError('The case changed after the assignment dialog opened. Review the current assignment.')
             if self.status in ('pending_approval', 'resolved'):
                 raise UserError('Withdraw or reopen before reassignment.')
             owner = self.env['res.users'].browse(user_id).exists()
@@ -440,8 +443,12 @@ class Case(models.Model):
                 self._activity('reopened', self.responsible_id)
         return True
 
-    def action_override_severity(self, severity, reason):
+    def action_override_severity(self, severity=None, reason=None):
         self._authorize(manager=True)
+        if severity is None:
+            return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.case.review.wizard', 'view_mode': 'form',
+                    'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'severity',
+                        'default_severity': self.severity}}
         with self.env.cr.savepoint():
             self._lock_workflow()
             if severity not in ('low', 'normal', 'high', 'critical') or not (reason or '').strip():
@@ -569,17 +576,20 @@ class ReviewWizard(models.TransientModel):
     _name = 'gt.transit.case.review.wizard'
     _description = 'Case assignment or reasoned rejection'
     case_id = fields.Many2one('gt.transit.discrepancy', required=True)
-    operation = fields.Selection([('assign', 'Assign'), ('approve', 'Approve'), ('reject', 'Reject')], required=True)
+    operation = fields.Selection([('assign', 'Assign'), ('approve', 'Approve'), ('reject', 'Reject'), ('severity', 'Change severity')], required=True)
     responsible_id = fields.Many2one('res.users')
     explanation = fields.Text()
     proposal_id = fields.Many2one('gt.transit.proposal', readonly=True)
     case_revision = fields.Integer(readonly=True)
     proposal_snapshot = fields.Json(related='proposal_id.snapshot', readonly=True)
+    severity = fields.Selection([(x, x.title()) for x in ['low', 'normal', 'high', 'critical']])
 
     def action_apply(self):
         self.ensure_one()
         if self.operation == 'assign':
-            self.case_id.action_assign_investigator(self.responsible_id.id)
+            self.case_id.action_assign_investigator(self.responsible_id.id, expected_revision=self.case_revision)
+        elif self.operation == 'severity':
+            self.case_id.action_override_severity(self.severity, self.explanation)
         else:
             if not self.proposal_id or self.proposal_id.case_id != self.case_id:
                 raise UserError('Open the current submission before reviewing it.')

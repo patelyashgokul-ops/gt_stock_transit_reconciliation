@@ -571,5 +571,25 @@ class TestPhase3(TransitCase):
         self.assertNotEqual(journey.source_revision, previous_revision)
         self.assertEqual(case.status, 'resolved')
 
+    def test_p3_severity_override_and_stale_assignment(self):
+        case = self.case()
+        action = case.action_assign_investigator()
+        wizard = self.env['gt.transit.case.review.wizard'].with_user(self.manager).with_context(action['context']).create({
+            'responsible_id': self.manager.id})
+        case.action_assign_investigator(self.reviewer.id)
+        with self.assertRaises(UserError):
+            wizard.action_apply()
+        self.assertEqual(case.responsible_id, self.reviewer)
+        with self.assertRaises(AccessError):
+            case.with_user(self.user).action_override_severity('critical', 'Investigation escalation.')
+        action = case.action_override_severity()
+        severity = self.env['gt.transit.case.review.wizard'].with_user(self.manager).with_context(action['context']).create({
+            'severity': 'critical'})
+        with self.assertRaises(ValidationError):
+            severity.action_apply()
+        severity.explanation = 'Tracking evidence requires immediate senior investigation.'
+        severity.action_apply()
+        self.assertEqual(case.severity, 'critical')
+
 
 from odoo import fields
