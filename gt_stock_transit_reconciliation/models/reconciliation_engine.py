@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
+from .quantities import physical_quantities
 
 
 def digest(value):
@@ -246,25 +247,7 @@ class Engine(models.AbstractModel):
                 documents |= document
             return documents
 
-    def _calculate(self, journey, moves, dispatches, anchors):
-        warnings = {}
-        def finding(code, key, severity, detail):
-            warnings[code + ':' + str(key)] = {'code': code, 'severity': severity, 'detail': detail}
-
-        manual = journey.move_link_ids.filtered(lambda l: l.attribution_method == 'manual')
-        revision = digest([self._snapshot(moves),
-            [(l.id, l.move_line_id.id, l.normalized_quantity, l.review_reference) for l in manual],
-            journey.source_warehouse_id.id, journey.destination_warehouse_id.id, journey.transit_location_id.id,
-            journey.source_warehouse_id.view_location_id.id, journey.destination_warehouse_id.view_location_id.id,
-            [(w.id, w.view_location_id.id) for w in self.env['stock.warehouse'].search([('company_id', '=', journey.company_id.id)])],
-            journey.route_policy_id.id, journey.route_policy_id.duration_hours, journey.route_policy_id.responsible_id.id,
-            self.env['decimal.precision'].precision_get('Product Unit')])
-        if revision == journey.source_revision:
-            return
-        # Lock all source identities before allocation checks, in deterministic order.
-        ml_ids = sorted(moves.move_line_ids.ids)
-        if ml_ids:
-            self.env.cr.execute('SELECT id FROM stock_move_line WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(ml_ids)])
+    def _attribute(self, journey, moves, dispatches, manual, finding):
         contributions = []
         transit = journey.transit_location_id
         expected = {'dispatch': journey.source_warehouse_id, 'receipt': journey.destination_warehouse_id}
@@ -371,6 +354,28 @@ class Engine(models.AbstractModel):
                 continue
             safe.append(contribution)
         contributions = safe
+        return contributions, accepted
+
+    def _calculate(self, journey, moves, dispatches, anchors):
+        warnings = {}
+        def finding(code, key, severity, detail):
+            warnings[code + ':' + str(key)] = {'code': code, 'severity': severity, 'detail': detail}
+
+        manual = journey.move_link_ids.filtered(lambda l: l.attribution_method == 'manual')
+        revision = digest([self._snapshot(moves),
+            [(l.id, l.move_line_id.id, l.normalized_quantity, l.review_reference) for l in manual],
+            journey.source_warehouse_id.id, journey.destination_warehouse_id.id, journey.transit_location_id.id,
+            journey.source_warehouse_id.view_location_id.id, journey.destination_warehouse_id.view_location_id.id,
+            [(w.id, w.view_location_id.id) for w in self.env['stock.warehouse'].search([('company_id', '=', journey.company_id.id)])],
+            journey.route_policy_id.id, journey.route_policy_id.duration_hours, journey.route_policy_id.responsible_id.id,
+            self.env['decimal.precision'].precision_get('Product Unit')])
+        if revision == journey.source_revision:
+            return
+        # Lock all source identities before allocation checks, in deterministic order.
+        ml_ids = sorted(moves.move_line_ids.ids)
+        if ml_ids:
+            self.env.cr.execute('SELECT id FROM stock_move_line WHERE id IN %s ORDER BY id FOR UPDATE', [tuple(ml_ids)])
+        contributions, accepted = self._attribute(journey, moves, dispatches, manual, finding)
         grouped = defaultdict(list)
         for c in contributions:
             ml = c[0]
@@ -405,8 +410,9 @@ class Engine(models.AbstractModel):
                         'movement_at': ml.move_id.date, 'source_revision': revision, 'allocation_key': allocation_key,
                         'source_location_id': ml.location_id.id, 'destination_location_id': ml.location_dest_id.id, 'active': True}
                     link.write(vals) if link else self.env['gt.transit.move.link'].sudo().create(vals)
-            nd = totals['dispatch'] - totals['dispatch_reversal']
-            nr = totals['receipt'] - totals['receipt_reversal']
+            quantities = physical_quantities(product.uom_id, totals['dispatch'], totals['receipt'],
+                totals['dispatch_reversal'], totals['receipt_reversal'])
+            nd, nr = quantities['net_dispatched'], quantities['net_received']
             delta = product.uom_id.compare(nd, nr)
             invalid = product.uom_id.compare(nd, 0) < 0 or product.uom_id.compare(nr, 0) < 0
             if invalid:

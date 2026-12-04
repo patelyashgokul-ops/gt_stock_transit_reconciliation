@@ -25,7 +25,8 @@ class Audit(models.Model):
         journey.check_access('read')
         if not self.env.user.has_group('gt_stock_transit_reconciliation.group_manager') or journey.company_id not in self.env.companies:
             raise AccessError('Authorized manager and company scope required.')
-        return self.sudo().create({'reconciliation_id': journey.id, 'actor_id': self.env.uid, 'event_type': event_type, 'description': description,
+        return self.sudo().with_context({}).create({'reconciliation_id': journey.id, 'actor_id': self.env.uid, 'event_type': event_type, 'description': description,
+            'occurred_at': fields.Datetime.now(),
             'source_revision': journey.source_revision, 'previous_value': previous_value, 'new_value': new_value})
 
     @api.constrains('discrepancy_id','reconciliation_id')

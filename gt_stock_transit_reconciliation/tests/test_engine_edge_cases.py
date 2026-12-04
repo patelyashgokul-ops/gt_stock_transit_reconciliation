@@ -94,3 +94,21 @@ class TestEngineEdgeCases(TransitCase):
         journey.with_user(self.manager).action_refresh()
         self.assertEqual(journey.route_policy_id, policy)
         self.assertEqual(journey.responsible_id, self.manager)
+
+    def test_audit_timestamp_cannot_be_forged_through_context(self):
+        dispatch, receipt = self.pair()
+        journey = self.sync(dispatch)
+        event = self.env['gt.transit.audit'].with_user(self.manager).with_context(
+            default_occurred_at='2000-01-01 00:00:00')._record_event(journey, 'review_security', 'Timestamp verification')
+        self.assertGreater(event.occurred_at.year, 2000)
+        self.assertEqual(event.actor_id, self.manager)
+
+    def test_reversed_graph_direction_does_not_prove_receipt(self):
+        dispatch, receipt = self.pair()
+        receipt.move_orig_ids = False
+        # Controlled contradictory graph, impossible as this physical journey's
+        # normal pull chain: the receipt is upstream of its alleged dispatch.
+        dispatch.move_orig_ids = receipt
+        journey = self.sync(dispatch)
+        self.assertEqual(journey.physical_status, 'unmatched')
+        self.assertEqual(journey.line_ids.gross_received, 0)

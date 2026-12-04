@@ -7,8 +7,8 @@ class Reconciliation(models.Model):
     _inherit = ['gt.transit.protected', 'gt.transit.route.validation', 'mail.thread', 'mail.activity.mixin']
     name = fields.Char(required=True, copy=False, index=True)
     company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company, index=True)
-    source_warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True, index=True)
-    destination_warehouse_id = fields.Many2one('stock.warehouse', required=True, check_company=True, index=True)
+    source_warehouse_id = fields.Many2one('stock.warehouse', check_company=True, index=True)
+    destination_warehouse_id = fields.Many2one('stock.warehouse', check_company=True, index=True)
     transit_location_id = fields.Many2one('stock.location', required=True, check_company=True)
     identity_key = fields.Char(required=True, copy=False, index=True)
     _identity_unique = models.Constraint('UNIQUE(company_id, identity_key)', 'Journey identity must be unique per company.')

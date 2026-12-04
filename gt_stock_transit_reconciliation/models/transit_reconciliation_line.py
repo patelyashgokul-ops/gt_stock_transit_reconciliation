@@ -1,5 +1,6 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
+from .quantities import physical_quantities
 
 class Line(models.Model):
     _name = 'gt.transit.reconciliation.line'
@@ -31,11 +32,10 @@ class Line(models.Model):
     @api.depends('gross_dispatched','dispatch_reversals','gross_received','receipt_reversals')
     def _compute_quantities(self):
         for r in self:
-            r.net_dispatched = r.gross_dispatched - r.dispatch_reversals
-            r.net_received = r.gross_received - r.receipt_reversals
-            difference = r.uom_id.round(r.net_dispatched-r.net_received) if r.uom_id else 0
-            r.outstanding = max(difference, 0)
-            r.excess = max(-difference, 0)
+            values = physical_quantities(r.uom_id, r.gross_dispatched, r.gross_received,
+                r.dispatch_reversals, r.receipt_reversals)
+            for name, value in values.items():
+                r[name] = value
 
     @api.constrains('product_id','lot_id','uom_id','gross_dispatched','gross_received','dispatch_reversals','receipt_reversals','matching_status','ambiguous')
     def _validate_identity(self):
