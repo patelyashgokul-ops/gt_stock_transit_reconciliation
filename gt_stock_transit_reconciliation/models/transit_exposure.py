@@ -1,0 +1,146 @@
+"""Restricted operational estimates; never accounting or physical loss facts."""
+import math
+from odoo import fields, models
+from odoo.exceptions import AccessError
+from .reconciliation_engine import digest
+
+
+class Exposure(models.Model):
+    _name = 'gt.transit.exposure'
+    _description = 'Estimated physical outstanding stock value'
+    _inherit = 'gt.transit.protected'
+    _check_company_auto = True
+    _order = 'captured_at desc, id desc'
+
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    reconciliation_id = fields.Many2one('gt.transit.reconciliation', required=True, check_company=True, index=True)
+    line_id = fields.Many2one('gt.transit.reconciliation.line', required=True, check_company=True, index=True)
+    product_id = fields.Many2one('product.product', required=True, check_company=True, index=True)
+    category_id = fields.Many2one(related='product_id.categ_id', store=True, index=True)
+    lot_id = fields.Many2one('stock.lot', check_company=True)
+    uom_id = fields.Many2one('uom.uom', required=True)
+    currency_id = fields.Many2one('res.currency', required=True)
+    source_warehouse_id = fields.Many2one(related='reconciliation_id.source_warehouse_id', store=True, index=True)
+    destination_warehouse_id = fields.Many2one(related='reconciliation_id.destination_warehouse_id', store=True, index=True)
+    deadline_status = fields.Selection(related='reconciliation_id.deadline_status', store=True, index=True)
+    aging_bucket = fields.Selection(related='reconciliation_id.aging_bucket', store=True, index=True)
+    physical_status = fields.Selection(related='reconciliation_id.physical_status', store=True, index=True)
+    quantity = fields.Float(required=True, digits='Product Unit')
+    unit_cost = fields.Float(digits='Product Price')
+    value = fields.Monetary(currency_field='currency_id')
+    raw_value = fields.Float(digits=(24, 8))
+    cost_basis = fields.Char(default='Current company product cost at calculation time', required=True)
+    cost_status = fields.Selection([(k, v) for k, v in [
+        ('known', 'Positive company cost'), ('zero_unverified', 'Unverified zero cost'),
+        ('invalid', 'Invalid cost'), ('unavailable', 'Unavailable cost'),
+        ('third_party', 'Third-party ownership excluded'), ('uncertain', 'Uncertain physical attribution'),
+        ('not_applicable', 'No outstanding quantity')]], required=True, index=True)
+    warning = fields.Char()
+    captured_at = fields.Datetime(required=True, index=True)
+    checked_at = fields.Datetime(required=True)
+    source_revision = fields.Char(required=True)
+    signature = fields.Char(required=True)
+    current = fields.Boolean(default=True, index=True)
+    previous_id = fields.Many2one('gt.transit.exposure', ondelete='restrict')
+    actor_id = fields.Many2one('res.users', required=True)
+
+    def init(self):
+        self.env.cr.execute('''CREATE UNIQUE INDEX IF NOT EXISTS gt_transit_exposure_current_unique
+            ON gt_transit_exposure(line_id) WHERE current''')
+
+    def _refresh(self, journey):
+        engine = self.env['gt.transit.engine']
+        engine._authorize(journey.company_id, journey)
+        # The company guard serializes snapshots with source synchronization and approvals.
+        engine._lock(journey.company_id)
+        journey.invalidate_recordset()
+        lines = journey.line_ids
+        products = lines.product_id.with_company(journey.company_id)
+        products.check_access('read')
+        costs = {p.id: p.standard_price for p in products}
+        old = {r.line_id.id: r for r in self.search([('reconciliation_id', '=', journey.id), ('current', '=', True)])}
+        now = fields.Datetime.now()
+        for line in lines:
+            cost = costs.get(line.product_id.id)
+            qty = max(line.outstanding, 0)
+            status, warning = 'known', ''
+            if not qty:
+                status = 'not_applicable'
+            elif line.owner_id:
+                status, warning = 'third_party', 'Owner stock: company product cost does not establish company risk.'
+            elif line.ambiguous or line.invalid_source:
+                status, warning = 'uncertain', 'Physical attribution requires investigation.'
+            elif cost is None:
+                status, warning = 'unavailable', 'Company product cost unavailable.'
+            elif not math.isfinite(cost) or cost < 0:
+                status, warning = 'invalid', 'Negative or non-finite cost excluded.'
+            elif cost == 0:
+                status, warning = 'zero_unverified', 'Zero product cost has not been established as meaningful.'
+            known = status == 'known'
+            safe_cost = cost if cost is not None and math.isfinite(cost) and cost >= 0 else 0
+            raw = qty * safe_cost if known else 0
+            vals = {'company_id': journey.company_id.id, 'reconciliation_id': journey.id,
+                    'line_id': line.id, 'product_id': line.product_id.id, 'lot_id': line.lot_id.id,
+                    'uom_id': line.uom_id.id, 'currency_id': journey.company_id.currency_id.id,
+                    'quantity': qty, 'unit_cost': safe_cost, 'raw_value': raw,
+                    'value': journey.company_id.currency_id.round(raw), 'cost_status': status,
+                    'warning': warning, 'source_revision': journey.source_revision or 'legacy'}
+            signature = digest(vals)
+            previous = old.get(line.id)
+            if previous and previous.signature == signature:
+                previous.sudo().write({'checked_at': now})
+                continue
+            if previous:
+                previous.sudo().write({'current': False})
+            self.sudo().with_context({}).create(dict(vals, signature=signature, captured_at=now,
+                checked_at=now, actor_id=self.env.uid, previous_id=previous.id if previous else False))
+        stale = self.search([('reconciliation_id', '=', journey.id), ('current', '=', True), ('line_id', 'not in', lines.ids)])
+        stale.sudo().write({'current': False})
+
+    def get_totals(self, company_ids):
+        """RPC-safe, currency-separated contributions. Never aggregate cases."""
+        companies = self.env['res.company'].browse(company_ids).exists()
+        for company in companies:
+            self.env['gt.transit.engine']._authorize(company)
+        self.check_access('read')
+        totals = []
+        for company in companies:
+            rows = self.search([('company_id', '=', company.id), ('current', '=', True)])
+            known = rows.filtered(lambda r: r.cost_status == 'known')
+            # A conservative exact-journey subset; mixed overdue attribution is excluded.
+            overdue = known.filtered(lambda r: r.deadline_status == 'overdue' and r.reconciliation_id.aging_confidence == 'exact')
+            totals.append({'company_id': company.id, 'currency_id': company.currency_id.id,
+                'known_value': company.currency_id.round(sum(known.mapped('raw_value'))),
+                'known_overdue_value': company.currency_id.round(sum(overdue.mapped('raw_value'))),
+                'missing_cost_count': len(rows.filtered(lambda r: r.quantity > 0 and r.cost_status in ('unavailable', 'invalid', 'zero_unverified'))),
+                'uncertain_count': len(rows.filtered(lambda r: r.quantity > 0 and r.cost_status == 'uncertain')),
+                'excluded_count': len(rows.filtered(lambda r: r.quantity > 0 and r.cost_status == 'third_party')),
+                'oldest_checked_at': min(rows.mapped('checked_at'), default=False),
+                'domain': [('company_id', '=', company.id), ('current', '=', True)]})
+        return totals
+
+
+class Journey(models.Model):
+    _inherit = 'gt.transit.reconciliation'
+    exposure_ids = fields.One2many('gt.transit.exposure', 'reconciliation_id', groups='gt_stock_transit_reconciliation.group_manager')
+
+    def action_refresh_exposure(self):
+        for journey in self.sorted(lambda r: (r.company_id.id, r.id)):
+            journey.action_refresh()
+        return True
+
+    def action_exposure(self):
+        self.ensure_one()
+        self.env['gt.transit.engine']._authorize(self.company_id, self)
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.exposure',
+                'view_mode': 'list,form', 'domain': [('reconciliation_id', '=', self.id)]}
+
+
+class Engine(models.AbstractModel):
+    _inherit = 'gt.transit.engine'
+
+    def _calculate(self, journey, moves, dispatches, graph_anchors):
+        result = super()._calculate(journey, moves, dispatches, graph_anchors)
+        self.env['gt.transit.exposure']._refresh(journey)
+        journey.sudo().write({'last_successful_refresh': fields.Datetime.now()})
+        return result
