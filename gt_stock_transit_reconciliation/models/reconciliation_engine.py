@@ -94,6 +94,21 @@ class Engine(models.AbstractModel):
     def _anchor(self, dispatch):
         return 'picking:%s' % self._root_picking(dispatch.picking_id).id if dispatch.picking_id else 'move:%s' % dispatch.id
 
+    def _upstream_anchors(self, move, graph):
+        """Directed ancestry proves a receipt's source, not graph connectivity alone."""
+        visited = self.env['stock.move']
+        frontier = move.move_orig_ids & graph
+        anchors = set()
+        while frontier:
+            frontier -= visited
+            if not frontier:
+                break
+            visited |= frontier
+            boundary = frontier.filtered(lambda m: self._boundary(m) == 'dispatch' and not m.origin_returned_move_id)
+            anchors.update(self._anchor(m) for m in boundary)
+            frontier = (frontier - boundary).move_orig_ids & graph
+        return anchors
+
     def _graph(self, seeds, company):
         seen = self.env['stock.move']
         frontier = seeds
@@ -174,15 +189,16 @@ class Engine(models.AbstractModel):
         destinations = self.env['stock.warehouse']
         for m in moves.filtered(lambda m: self._boundary(m) == 'receipt' and not m.origin_returned_move_id and m.location_id == transit):
             destinations |= self._warehouse(m.location_dest_id, company)
-        if len(source) != 1 or transit.company_id not in (company, self.env['res.company']):
-            raise UserError('Source warehouse ownership or transit company is ambiguous.')
+        if transit.company_id not in (company, self.env['res.company']):
+            raise AccessError('Transit location belongs to another company.')
         if not destinations:
             policies = self.env['gt.transit.route.policy'].search([('company_id', '=', company.id),
-                ('source_warehouse_id', '=', source.id), ('transit_location_id', '=', transit.id)])
+                ('source_warehouse_id', 'in', source.ids), ('transit_location_id', '=', transit.id)])
             destinations = policies.destination_warehouse_id
-        if len(destinations) != 1 or source == destinations:
-            raise UserError('Destination warehouse cannot be proven uniquely from source relationships or route policy.')
-        return source, destinations, transit
+        if len(source) == len(destinations) == 1 and source == destinations:
+            raise UserError('Transit staging within the same warehouse is excluded.')
+        return (source if len(source) == 1 else self.env['stock.warehouse'],
+                destinations if len(destinations) == 1 else self.env['stock.warehouse'], transit)
 
     def _sync_moves(self, seeds, journey=None):
         company = journey.company_id if journey else seeds.company_id
@@ -215,6 +231,17 @@ class Engine(models.AbstractModel):
                         'transit_location_id': transit.id, 'anchor_move_id': own[0].id,
                         'route_policy_id': policy.id, 'responsible_id': policy.responsible_id.id})
                     document = document.with_env(self.env)
+                if not document.source_warehouse_id or not document.destination_warehouse_id:
+                    source, dest, transit = self._route(own[0], moves)
+                    document.sudo().write({
+                        'source_warehouse_id': document.source_warehouse_id.id or source.id,
+                        'destination_warehouse_id': document.destination_warehouse_id.id or dest.id})
+                policy = self.env['gt.transit.route.policy'].search([('company_id', '=', company.id),
+                    ('source_warehouse_id', '=', document.source_warehouse_id.id),
+                    ('destination_warehouse_id', '=', document.destination_warehouse_id.id),
+                    ('transit_location_id', '=', document.transit_location_id.id)], limit=1)
+                if document.route_policy_id != policy:
+                    document.sudo().write({'route_policy_id': policy.id})
                 self._calculate(document, moves, own, graph_anchors)
                 documents |= document
             return documents
@@ -242,6 +269,9 @@ class Engine(models.AbstractModel):
         transit = journey.transit_location_id
         expected = {'dispatch': journey.source_warehouse_id, 'receipt': journey.destination_warehouse_id}
         accepted = {}
+        receipt_roots = {}
+        if not journey.source_warehouse_id or not journey.destination_warehouse_id:
+            finding('missing_linkage', 'warehouse', 'uncertain', 'A warehouse boundary is missing or ambiguous; known completed facts remain visible.')
         for m in moves:
             kind = self._boundary(m)
             if m.origin_returned_move_id or not kind:
@@ -258,11 +288,25 @@ class Engine(models.AbstractModel):
                 continue
             if kind == 'dispatch' and m not in dispatches:
                 continue
-            if kind == 'receipt' and len(anchors) != 1:
-                finding('ambiguous_attribution', m.id, 'uncertain', 'Several immutable dispatch anchors feed this chain; automatic allocation is withheld.')
-                continue
+            if kind == 'receipt' and m.state == 'done':
+                roots = self._upstream_anchors(m, moves)
+                receipt_roots[m.id] = roots
+                if roots != {journey.identity_key}:
+                    reviewed = manual.filtered(lambda l: l.move_id == m)
+                    if reviewed and (not roots or journey.identity_key in roots):
+                        # Explicit review can resolve a pooled source only once
+                        # all its quantities have documented manual attribution.
+                        allocations = self.env['gt.transit.move.link'].sudo().search([('move_id', '=', m.id), ('attribution_method', '=', 'manual')])
+                        fully_allocated = all(ml.product_id.uom_id.compare(
+                            sum(allocations.filtered(lambda l: l.move_line_id == ml).mapped('normalized_quantity')),
+                            self._quantity(ml)) == 0 for ml in m.move_line_ids)
+                        if fully_allocated:
+                            continue
+                    finding('ambiguous_attribution' if roots else 'missing_linkage', m.id, 'uncertain',
+                        'Receipt has no unique proven dispatch anchor; unallocated source quantity requires review.')
+                    continue
             accepted[m.id] = kind
-        if not any(kind == 'receipt' for kind in accepted.values()):
+        if not any(kind == 'receipt' for kind in accepted.values()) and not manual.filtered(lambda l: l.contribution_type == 'receipt'):
             finding('missing_linkage', 'journey', 'uncertain', 'No destination boundary is linked; completed dispatch is preserved for review.')
         for m in moves.filtered(lambda m: bool(m.origin_returned_move_id)):
             original = m.origin_returned_move_id
@@ -304,9 +348,16 @@ class Engine(models.AbstractModel):
                 finding('inconsistent_source', m.id, 'uncertain', 'Completed move quantity differs from move-line facts.')
         for link in manual:
             contributions = [c for c in contributions if c[0] != link.move_line_id]
-            if accepted.get(link.move_id.id) != link.contribution_type:
+            roots = receipt_roots.get(link.move_id.id, set())
+            conflict = (link.move_id.state != 'done' or self._boundary(link.move_id) != link.contribution_type or
+                (link.contribution_type == 'receipt' and len(roots) == 1 and journey.identity_key not in roots))
+            if conflict:
                 finding('manual_conflict', link.id, 'uncertain', 'Manual evidence retained; automatic source attribution differs.')
+            if link.move_id.state != 'done':
+                continue
             contributions.append((link.move_line_id, link.contribution_type, link.normalized_quantity, 'manual', link))
+            if link.product_id.uom_id.compare(link.normalized_quantity, self._quantity(link.move_line_id)) < 0:
+                finding('unallocated_quantity', link.move_line_id.id, 'uncertain', 'Part of this actual source contribution remains unallocated for manager review.')
         # Other journeys' allocations must never be reused.
         all_links = self.env['gt.transit.move.link'].sudo().search([('move_line_id', 'in', [c[0].id for c in contributions]), ('reconciliation_id', '!=', journey.id)])
         external = defaultdict(float)
@@ -362,7 +413,7 @@ class Engine(models.AbstractModel):
                 finding('invalid_reversal', str(key), 'difference', 'Reversal exceeds original identity quantity; negative net remains visible.')
             if bool(product.tracking) and not key[1]:
                 finding('missing_tracking', str(key), 'difference', 'Actual movement is missing required lot or serial.')
-            if product.tracking == 'serial' and any(product.uom_id.compare(totals[k], 1) > 0 for k in totals):
+            if product.tracking == 'serial' and any(product.uom_id.compare(totals[k], 1) for k in totals if not product.uom_id.is_zero(totals[k])):
                 finding('duplicate_serial', str(key), 'difference', 'Duplicate or invalid serial quantity contributions.')
             if delta:
                 code = 'outstanding' if delta > 0 else 'excess_receipt'

@@ -75,7 +75,8 @@ class MatchWizard(models.TransientModel):
                 raise ValidationError('This source is already allocated to this journey.')
             if ml.product_id.tracking == 'serial' and ml.product_id.uom_id.compare(self.quantity, 1):
                 raise ValidationError('A serial allocation must represent exactly one actual serial.')
-        facts = [journey.id, journey.source_revision, engine._snapshot(ml.move_id), self.quantity,
+        graph = engine._graph(journey.anchor_move_id | journey.move_link_ids.move_id | ml.move_id, journey.company_id)
+        facts = [journey.id, journey.source_revision, engine._snapshot(graph), self.quantity,
             self.justification, revoke.id, [(l.id, l.normalized_quantity) for l in links.sorted('id')]]
         return digest(facts), kind, capacity, allocated
 

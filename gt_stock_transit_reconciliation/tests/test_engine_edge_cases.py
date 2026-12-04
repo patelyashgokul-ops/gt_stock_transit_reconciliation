@@ -58,11 +58,12 @@ class TestEngineEdgeCases(TransitCase):
         dispatch, receipt = self.pair(1, 1, self.serial_product, lot)
         # Normal validation refuses fractional serials. Isolate a legacy-source
         # anomaly with SQL; it is not evidence about a normal stock workflow.
+        self.env.flush_all()
         self.env.cr.execute('UPDATE stock_move_line SET quantity=0.5 WHERE move_id IN %s',
                             [tuple((dispatch | receipt).ids)])
         self.env.cr.execute('UPDATE stock_move SET quantity=0.5 WHERE id IN %s',
                             [tuple((dispatch | receipt).ids)])
-        self.env.invalidate_all()
+        self.env.invalidate_all(flush=False)
         journey = self.sync(dispatch)
         self.assertEqual(journey.physical_status, 'difference_detected')
         self.assertTrue(journey.finding_ids.filtered(lambda f: 'serial' in f.code))
