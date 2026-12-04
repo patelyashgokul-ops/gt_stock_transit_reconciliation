@@ -58,6 +58,10 @@ class Engine(models.AbstractModel):
 
     def _lock(self, company):
         self._authorize(company)
+        self._serialize_company(company)
+
+    def _serialize_company(self, company):
+        """Private primitive; caller must authorize company and operation first."""
         # Advisory lock handles first-row creation; the UPDATE is essential under
         # Odoo REPEATABLE READ: stale waiters must serialize/retry, not consume a
         # capacity calculated from an old snapshot. HTTP retries whole requests.
@@ -479,7 +483,6 @@ class Engine(models.AbstractModel):
             journey.source_warehouse_id.id, journey.destination_warehouse_id.id, journey.transit_location_id.id,
             journey.source_warehouse_id.view_location_id.id, journey.destination_warehouse_id.view_location_id.id,
             self._warehouse_signature(moves, journey.company_id),
-            journey.route_policy_id.id, journey.route_policy_id.duration_hours, journey.route_policy_id.responsible_id.id,
             self.env['decimal.precision'].precision_get('Product Unit')])
         if set(journey.source_move_ids.ids) != set(moves.ids):
             journey.sudo().write({'source_move_ids': [(6, 0, moves.ids)]})
@@ -580,7 +583,6 @@ class Engine(models.AbstractModel):
             'dispatch_picking_ids': [(6, 0, dispatches.picking_id.ids)],
             'receipt_picking_ids': [(6, 0, moves.filtered(lambda m: accepted.get(m.id) == 'receipt').picking_id.ids)],
             'first_dispatch_at': first_dispatch,
-            'expected_arrival_at': first_dispatch + timedelta(hours=journey.route_policy_id.duration_hours) if first_dispatch and journey.route_policy_id else False,
             'responsible_id': journey.route_policy_id.responsible_id.id or journey.responsible_id.id,
             'last_receipt_at': max((m.date for m in moves if m.state == 'done' and accepted.get(m.id) == 'receipt'), default=False)})
         self.env['gt.transit.audit']._record_event(journey, 'synchronized', 'Source facts recalculated atomically.',
