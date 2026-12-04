@@ -44,6 +44,10 @@ class Attachment(models.Model):
 
 
 def authorized_partners(records, partner_ids):
+    if records.env.su:
+        # Trusted server-side administration retains Odoo's superuser semantics.
+        # Neither a public RPC parameter nor a context value can enable su.
+        return
     partners = records.env['res.partner'].browse(partner_ids or []).exists()
     partners.check_access('read')
     for record in records:
