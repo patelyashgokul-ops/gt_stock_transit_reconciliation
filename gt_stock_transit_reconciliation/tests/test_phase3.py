@@ -168,7 +168,7 @@ class TestPhase3(TransitCase):
         with self.assertRaises(AccessError):
             case.with_user(self.user).write({'status': 'resolved'})
         with self.assertRaises(UserError):
-            case.action_approve_resolution()
+            case.action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         case.with_user(self.user).action_start_investigation()
         self.assertEqual(case.status, 'investigating')
         with self.assertRaises(UserError):
@@ -198,7 +198,7 @@ class TestPhase3(TransitCase):
             evidence.action_supersede()
         with self.assertRaises(AccessError):
             evidence.write({'description': 'changed'})
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         with self.assertRaises(AccessError):
             evidence.attachment_id.unlink()
 
@@ -206,9 +206,9 @@ class TestPhase3(TransitCase):
         case = self.prepare().with_user(self.manager)
         case.action_submit_resolution()
         with self.assertRaises(AccessError):
-            case.with_user(self.user).action_approve_resolution()
+            case.with_user(self.user).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         with self.assertRaises(AccessError):
-            case.action_approve_resolution()
+            case.action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         with self.assertRaises(ValidationError):
             case.with_user(self.reviewer)._review(False, '')
         case.with_user(self.reviewer)._review(False, 'Carrier evidence needs further validation.')
@@ -216,7 +216,7 @@ class TestPhase3(TransitCase):
         rejected = case.current_proposal_id
         case.with_user(self.user).action_start_investigation()
         case.with_user(self.user).action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(rejected.decision, 'rejected')
         self.assertEqual(case.status, 'resolved')
         self.assertEqual(case.current_proposal_id.reviewed_by, self.reviewer)
@@ -227,7 +227,7 @@ class TestPhase3(TransitCase):
         source = case.reconciliation_id.source_move_ids[:1]
         source.date += timedelta(seconds=1)
         with self.assertRaises(UserError):
-            case.with_user(self.reviewer).action_approve_resolution()
+            case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(case.current_proposal_id.decision, 'pending')
         self.assertEqual(case.status, 'pending_approval')
 
@@ -238,13 +238,13 @@ class TestPhase3(TransitCase):
         self.cr.execute('UPDATE gt_transit_evidence SET checksum=%s WHERE id=%s', ['corrupt', case.evidence_ids.id])
         case.evidence_ids.invalidate_recordset()
         with self.assertRaises(ValidationError):
-            case.with_user(self.reviewer).action_approve_resolution()
+            case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertFalse(case.reviewer_id)
 
     def test_p3_46_49_partial_resolution(self):
         case = self.prepare(quantity=4)
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(case.approved_quantity, 4)
         self.assertEqual(case.remaining_quantity, 6)
         self.assertEqual(case.actual_outstanding, 10)
@@ -262,7 +262,7 @@ class TestPhase3(TransitCase):
         first = self.env['gt.transit.discrepancy'].with_user(self.manager).create(vals)
         case = self.prepare(first, 2, 'confirmed_damage')
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(journey.line_ids.gross_received, 10)
         self.assertEqual(journey.line_ids.outstanding, 0)
         second = self.env['gt.transit.discrepancy'].with_user(self.manager).create(vals)
@@ -273,7 +273,7 @@ class TestPhase3(TransitCase):
         journey, dispatch, _ = self.route()
         case = self.prepare(self.case(journey))
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         approved = case.current_proposal_id
         receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
         receipt.move_orig_ids = dispatch
@@ -289,7 +289,7 @@ class TestPhase3(TransitCase):
     def test_p3_55_unrelated_policy_change_does_not_reopen(self):
         case = self.prepare()
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         revision = case.reconciliation_id.source_revision
         self.policy.warning_hours = 5
         case.reconciliation_id.with_user(self.manager).action_refresh()
@@ -341,7 +341,7 @@ class TestPhase3(TransitCase):
         self.env.flush_all()
         before = fingerprints()
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.env.flush_all()
         self.assertEqual(before, fingerprints())
 
@@ -406,7 +406,7 @@ class TestPhase3(TransitCase):
         journey = self.route()[0]
         first = self.prepare(self.case(journey), 6)
         first.action_submit_resolution()
-        first.with_user(self.reviewer).action_approve_resolution()
+        first.with_user(self.reviewer).action_approve_resolution(proposal_id=first.current_proposal_id.id, revision=first.case_revision)
         second = self.prepare(self.case(journey), 5)
         with self.assertRaises(ValidationError):
             second.action_submit_resolution()
@@ -458,7 +458,7 @@ class TestPhase3(TransitCase):
             case = self.prepare(case, 0, resolution)
             case.write({'stock_move_ids': [(6, 0, later.ids)]})
             case.action_submit_resolution()
-            case.with_user(self.reviewer).action_approve_resolution()
+            case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
             self.assertEqual(case.status, 'resolved')
             self.assertEqual(journey.line_ids.outstanding, 0)
 
@@ -471,7 +471,7 @@ class TestPhase3(TransitCase):
         case = self.prepare(case, 0, 'returned_to_source')
         case.write({'stock_move_ids': [(6, 0, returned.ids)]})
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(journey.line_ids.dispatch_reversals, 10)
         self.assertEqual(case.status, 'resolved')
 
@@ -488,7 +488,7 @@ class TestPhase3(TransitCase):
         case = self.prepare(case, 0, 'matching_correction')
         case.write({'matching_link_id': link.id})
         case.action_submit_resolution()
-        case.with_user(self.reviewer).action_approve_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(case.status, 'resolved')
         self.assertEqual(journey.line_ids.outstanding, 0)
 
@@ -501,6 +501,24 @@ class TestPhase3(TransitCase):
             service.with_user(self.user)._eligible_overdue(self.a)
         with self.assertRaises(ValidationError):
             service._aging_candidates(self.a, limit=101)
+
+    def test_p3_stale_review_dialog_cannot_approve_new_submission(self):
+        case = self.prepare()
+        case.action_submit_resolution()
+        reviewer = case.with_user(self.reviewer)
+        action = reviewer.action_approve_resolution()
+        wizard = self.env['gt.transit.case.review.wizard'].with_user(self.reviewer).with_context(action['context']).create({})
+        original = wizard.proposal_id
+        case.action_withdraw_resolution()
+        case.action_submit_resolution()
+        self.assertNotEqual(original, case.current_proposal_id)
+        with self.assertRaises(UserError):
+            wizard.action_apply()
+        self.assertEqual(case.current_proposal_id.decision, 'pending')
+        renewed = reviewer.action_approve_resolution()
+        fresh = self.env['gt.transit.case.review.wizard'].with_user(self.reviewer).with_context(renewed['context']).create({})
+        fresh.action_apply()
+        self.assertEqual(case.status, 'resolved')
 
 
 from odoo import fields

@@ -379,13 +379,15 @@ class Case(models.Model):
             self._close_activities()
         return True
 
-    def _review(self, approve, notes):
+    def _review(self, approve, notes, proposal_id=None, revision=None):
         self._authorize(manager=True)
         with self.env.cr.savepoint():
             self._lock_workflow()
             proposal = self.current_proposal_id
             if self.status != 'pending_approval' or not proposal or proposal.decision != 'pending':
                 raise UserError('A current pending proposal is required.')
+            if proposal_id is not None and (proposal.id != proposal_id or self.case_revision != revision):
+                raise UserError('The displayed proposal has changed. Open the current submission and review it again.')
             if proposal.submitted_by == self.env.user:
                 raise AccessError('A different authorized manager must review this proposal.')
             if not approve and len((notes or '').strip()) < 10:
@@ -406,13 +408,21 @@ class Case(models.Model):
                 self._activity('approved' if approve else 'rejected', self.responsible_id)
         return True
 
-    def action_approve_resolution(self):
-        return self._review(True, self.review_explanation or '')
+    def action_approve_resolution(self, proposal_id=None, revision=None):
+        self._authorize(manager=True)
+        if proposal_id is not None:
+            return self._review(True, self.review_explanation or '', proposal_id, revision)
+        if self.status != 'pending_approval':
+            raise UserError('A current pending proposal is required.')
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.case.review.wizard', 'view_mode': 'form',
+                'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'approve',
+                    'default_proposal_id': self.current_proposal_id.id, 'default_case_revision': self.case_revision}}
 
     def action_reject_resolution(self):
         self._authorize(manager=True)
         return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.case.review.wizard', 'view_mode': 'form',
-                'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'reject'}}
+                'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'reject',
+                    'default_proposal_id': self.current_proposal_id.id, 'default_case_revision': self.case_revision}}
 
     def action_reopen_case(self):
         self._authorize(manager=True)
@@ -554,14 +564,19 @@ class ReviewWizard(models.TransientModel):
     _name = 'gt.transit.case.review.wizard'
     _description = 'Case assignment or reasoned rejection'
     case_id = fields.Many2one('gt.transit.discrepancy', required=True)
-    operation = fields.Selection([('assign', 'Assign'), ('reject', 'Reject')], required=True)
+    operation = fields.Selection([('assign', 'Assign'), ('approve', 'Approve'), ('reject', 'Reject')], required=True)
     responsible_id = fields.Many2one('res.users')
     explanation = fields.Text()
+    proposal_id = fields.Many2one('gt.transit.proposal', readonly=True)
+    case_revision = fields.Integer(readonly=True)
+    proposal_snapshot = fields.Json(related='proposal_id.snapshot', readonly=True)
 
     def action_apply(self):
         self.ensure_one()
         if self.operation == 'assign':
             self.case_id.action_assign_investigator(self.responsible_id.id)
         else:
-            self.case_id._review(False, self.explanation)
+            if not self.proposal_id or self.proposal_id.case_id != self.case_id:
+                raise UserError('Open the current submission before reviewing it.')
+            self.case_id._review(self.operation == 'approve', self.explanation, self.proposal_id.id, self.case_revision)
         return {'type': 'ir.actions.act_window_close'}
