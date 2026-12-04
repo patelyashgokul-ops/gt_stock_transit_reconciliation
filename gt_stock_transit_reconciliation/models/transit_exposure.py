@@ -25,10 +25,10 @@ class Exposure(models.Model):
     deadline_status = fields.Selection(related='reconciliation_id.deadline_status', store=True, index=True)
     aging_bucket = fields.Selection(related='reconciliation_id.aging_bucket', store=True, index=True)
     physical_status = fields.Selection(related='reconciliation_id.physical_status', store=True, index=True)
-    quantity = fields.Float(required=True, digits='Product Unit')
-    unit_cost = fields.Float(digits='Product Price')
-    value = fields.Monetary(currency_field='currency_id')
-    raw_value = fields.Float(digits=(24, 8))
+    quantity = fields.Float(required=True, digits='Product Unit', aggregator=False)
+    unit_cost = fields.Float(digits='Product Price', aggregator=False)
+    value = fields.Monetary(currency_field='currency_id', aggregator=False)
+    raw_value = fields.Float(digits=(24, 8), aggregator=False)
     cost_basis = fields.Char(default='Current company product cost at calculation time', required=True)
     cost_status = fields.Selection([(k, v) for k, v in [
         ('known', 'Positive company cost'), ('zero_verified', 'Explicitly verified zero cost'), ('zero_unverified', 'Unverified zero cost'),
@@ -43,7 +43,7 @@ class Exposure(models.Model):
     current = fields.Boolean(default=True, index=True)
     previous_id = fields.Many2one('gt.transit.exposure', ondelete='restrict')
     actor_id = fields.Many2one('res.users', required=True)
-    definitely_overdue_value = fields.Float(compute='_compute_overdue_value', store=True, digits=(24, 8))
+    definitely_overdue_value = fields.Float(compute='_compute_overdue_value', store=True, digits=(24, 8), aggregator=False)
 
     @api.depends('raw_value', 'deadline_status', 'reconciliation_id.aging_confidence')
     def _compute_overdue_value(self):
