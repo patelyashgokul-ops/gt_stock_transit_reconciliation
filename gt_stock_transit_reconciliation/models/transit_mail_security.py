@@ -1,8 +1,26 @@
 """Global company boundaries supplement mail's assignee/author permissions."""
 from odoo import api, fields, models
 from odoo.exceptions import AccessError
+from odoo.fields import Domain
 
 TRANSIT_MODELS = ('gt.transit.discrepancy', 'gt.transit.reconciliation')
+
+
+def role_domain(records, domain, model_field):
+    if not records.env.su and not records.env.user.has_group('gt_stock_transit_reconciliation.group_user'):
+        return domain & Domain(model_field, 'not in', TRANSIT_MODELS)
+    return domain
+
+
+def current_recipients(record, recipients):
+    result = []
+    for recipient in recipients:
+        user = record.env['res.users'].browse(recipient.get('uid')).exists()
+        if (user and user.active and record.company_id in user.company_ids and
+            user.has_group('gt_stock_transit_reconciliation.group_user') and
+            record.with_user(user).with_context(allowed_company_ids=[record.company_id.id]).has_access('read')):
+            result.append(recipient)
+    return result
 
 
 def target_company(records, model_field):
@@ -24,6 +42,9 @@ class Activity(models.Model):
     def _compute_transit_company(self):
         target_company(self, 'res_model')
 
+    def _access_domain(self, operation):
+        return role_domain(self, super()._access_domain(operation), 'res_model')
+
 
 class Message(models.Model):
     _inherit = 'mail.message'
@@ -33,6 +54,9 @@ class Message(models.Model):
     def _compute_transit_company(self):
         target_company(self, 'model')
 
+    def _access_domain(self, operation):
+        return role_domain(self, super()._access_domain(operation), 'model')
+
 
 class Attachment(models.Model):
     _inherit = 'ir.attachment'
@@ -41,6 +65,9 @@ class Attachment(models.Model):
     @api.depends('res_model', 'res_id')
     def _compute_transit_company(self):
         target_company(self, 'res_model')
+
+    def _access_domain(self, operation):
+        return role_domain(self, super()._access_domain(operation), 'res_model')
 
 
 def authorized_partners(records, partner_ids):
@@ -70,6 +97,9 @@ class CaseMail(models.Model):
         authorized_partners(self, partner_ids)
         return super().message_post(partner_ids=partner_ids, **kwargs)
 
+    def _notify_get_recipients(self, message, **kwargs):
+        return current_recipients(self, super()._notify_get_recipients(message, **kwargs))
+
 
 class JourneyMail(models.Model):
     _inherit = 'gt.transit.reconciliation'
@@ -77,3 +107,6 @@ class JourneyMail(models.Model):
     def message_subscribe(self, partner_ids=None, subtype_ids=None):
         authorized_partners(self, partner_ids)
         return super().message_subscribe(partner_ids=partner_ids, subtype_ids=subtype_ids)
+
+    def _notify_get_recipients(self, message, **kwargs):
+        return current_recipients(self, super()._notify_get_recipients(message, **kwargs))
