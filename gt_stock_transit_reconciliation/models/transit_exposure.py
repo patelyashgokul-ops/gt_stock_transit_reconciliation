@@ -106,17 +106,19 @@ class Exposure(models.Model):
         totals = []
         for company in companies:
             rows = self.search([('company_id', '=', company.id), ('current', '=', True)])
-            known = rows.filtered(lambda r: r.cost_status == 'known')
-            # A conservative exact-journey subset; mixed overdue attribution is excluded.
-            overdue = known.filtered(lambda r: r.deadline_status == 'overdue' and r.reconciliation_id.aging_confidence == 'exact')
-            totals.append({'company_id': company.id, 'currency_id': company.currency_id.id,
-                'known_value': company.currency_id.round(sum(known.mapped('raw_value'))),
-                'known_overdue_value': company.currency_id.round(sum(overdue.mapped('raw_value'))),
-                'missing_cost_count': len(rows.filtered(lambda r: r.quantity > 0 and r.cost_status in ('unavailable', 'invalid', 'zero_unverified'))),
-                'uncertain_count': len(rows.filtered(lambda r: r.quantity > 0 and r.cost_status == 'uncertain')),
-                'excluded_count': len(rows.filtered(lambda r: r.quantity > 0 and r.cost_status == 'third_party')),
-                'oldest_checked_at': min(rows.mapped('checked_at'), default=False),
-                'domain': [('company_id', '=', company.id), ('current', '=', True)]})
+            for currency in rows.currency_id or company.currency_id:
+                selected = rows.filtered(lambda r: r.currency_id == currency)
+                known = selected.filtered(lambda r: r.cost_status == 'known')
+                # A conservative exact-journey subset; mixed overdue attribution is excluded.
+                overdue = known.filtered(lambda r: r.deadline_status == 'overdue' and r.reconciliation_id.aging_confidence == 'exact')
+                totals.append({'company_id': company.id, 'currency_id': currency.id,
+                    'known_value': currency.round(sum(known.mapped('raw_value'))),
+                    'known_overdue_value': currency.round(sum(overdue.mapped('raw_value'))),
+                    'missing_cost_count': len(selected.filtered(lambda r: r.quantity > 0 and r.cost_status in ('unavailable', 'invalid', 'zero_unverified'))),
+                    'uncertain_count': len(selected.filtered(lambda r: r.quantity > 0 and r.cost_status == 'uncertain')),
+                    'excluded_count': len(selected.filtered(lambda r: r.quantity > 0 and r.cost_status == 'third_party')),
+                    'oldest_checked_at': min(selected.mapped('checked_at'), default=False),
+                    'domain': [('company_id', '=', company.id), ('currency_id', '=', currency.id), ('current', '=', True)]})
         return totals
 
 

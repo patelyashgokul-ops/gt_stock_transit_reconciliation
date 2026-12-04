@@ -1,5 +1,6 @@
 """Bounded, explicitly invoked interfaces for Phase 4. No scheduler or scan."""
 from odoo import models
+from odoo.exceptions import AccessError
 from odoo.exceptions import ValidationError
 
 
@@ -41,3 +42,28 @@ class Batch(models.AbstractModel):
             'lines': [{'line_id': line.id, 'product_id': line.product_id.id,
                        'reference_uom_id': line.uom_id.id, 'physical_outstanding': line.outstanding}
                       for line in journey.line_ids]}
+
+    def get_operational_summary(self, company_ids):
+        """Public, non-financial snapshot definitions shared with Phase 5 drilldowns."""
+        result = []
+        for company in self.env['res.company'].browse(company_ids).exists():
+            self.env['gt.transit.engine']._authorize_read(company, self.env['stock.move'])
+            domain = [('company_id', '=', company.id)]
+            journey = self.env['gt.transit.reconciliation']
+            cases = self.env['gt.transit.discrepancy']
+            result.append({'company_id': company.id,
+                'total': journey.search_count(domain),
+                'physical_status': {key: count for key, count in journey._read_group(domain, ['physical_status'], ['__count'])},
+                'deadline_status': {key or 'unknown': count for key, count in journey._read_group(domain, ['deadline_status'], ['__count'])},
+                'aging_bucket': {key or 'unknown': count for key, count in journey._read_group(domain, ['aging_bucket'], ['__count'])},
+                'case_status': {key: count for key, count in cases._read_group(domain, ['status'], ['__count'])},
+                'case_category': {key: count for key, count in cases._read_group(domain, ['discrepancy_type'], ['__count'])},
+                'investigator_workload': {user.id or False: count for user, count in cases._read_group(domain + [('status', '!=', 'resolved')], ['responsible_id'], ['__count'])},
+                'routes': [(source.id, dest.id, count) for source, dest, count in journey._read_group(domain, ['source_warehouse_id', 'destination_warehouse_id'], ['__count'])],
+                'oldest_aging_snapshot': journey._read_group(domain, [], ['aging_calculated_at:min'])[0][0],
+                'latest_successful_refresh': journey._read_group(domain, [], ['last_successful_refresh:max'])[0][0],
+                'pending_work_count': self.env['gt.transit.sync.job'].sudo().search_count(domain + [('state', 'in', ['pending', 'processing', 'retry_scheduled'])]),
+                'failed_work_count': self.env['gt.transit.sync.job'].sudo().search_count(domain + [('state', '=', 'failed')]),
+                'warning_count': journey.search_count(domain + ['|', ('sync_warning', '!=', False), ('aging_warning', '!=', False)]),
+                'domain': domain})
+        return result
