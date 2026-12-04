@@ -47,6 +47,7 @@ class Case(models.Model):
     source_revision_current = fields.Char(readonly=True, index=True)
     material_digest = fields.Char(readonly=True)
     current_facts = fields.Json(readonly=True)
+    original_facts = fields.Json(readonly=True)
     finding_present = fields.Boolean(default=True, readonly=True)
     case_revision = fields.Integer(default=1, readonly=True)
     investigation_started_at = fields.Datetime(readonly=True)
@@ -149,7 +150,7 @@ class Case(models.Model):
             record = super(Case, clean).create(vals)
             record._check_owner(record.responsible_id)
             facts = record._material_facts(journey, record.line_id)
-            record._set({'current_facts': facts, 'material_digest': digest([facts, True])})
+            record._set({'current_facts': facts, 'original_facts': facts, 'material_digest': digest([facts, True])})
             record._event('case_created', 'Manual discrepancy report; physical facts unchanged.')
             if record.discrepancy_type == 'damage':
                 if not record.line_id or record.quantity <= 0 or not record.damage_location or not record.discovery_date or not (record.description or '').strip():
@@ -267,6 +268,8 @@ class Case(models.Model):
         moves.check_access('read')
         if any(m.company_id != self.company_id or m.state != 'done' for m in moves):
             raise ValidationError('Supporting stock references must be completed same-company movements.')
+        if moves - self.reconciliation_id.source_move_ids:
+            raise ValidationError('Supporting stock movements must belong to the synchronized journey source chain.')
         if reason.stock_reference_required and not moves:
             raise ValidationError('This reason requires a standard stock reference.')
         quantity = self.proposed_quantity
@@ -296,6 +299,10 @@ class Case(models.Model):
                 raise ValidationError('The claimed receipt must resolve the affected outstanding stock; synchronize first.')
         if self.resolution_type == 'documentation_correction' and not moves:
             raise ValidationError('Documentation correction requires completed correction references.')
+        if self.resolution_type == 'documentation_correction' and self.original_facts == self._material_facts(self.reconciliation_id, self.line_id):
+            raise ValidationError('No verified source correction has changed the originally detected facts.')
+        if self.resolution_type == 'confirmed_loss' and (not self.line_id or self.line_id.uom_id.compare(quantity, self.line_id.outstanding) > 0):
+            raise ValidationError('Confirmed loss requires an affected physical outstanding identity.')
         if self.resolution_type == 'matching_correction':
             link = self.matching_link_id
             link.check_access('read')
@@ -332,7 +339,7 @@ class Case(models.Model):
             self._transition(('investigating',), 'pending_approval', 'resolution_submitted', str(proposal.id))
             # The submitted revision is the material revision before the state-only transition.
             self._set({'case_revision': proposal.revision})
-            managers = self.env.ref(GROUP + 'manager').user_ids.filtered(lambda u:
+            managers = self.env.ref(GROUP + 'manager').all_user_ids.filtered(lambda u:
                 u.active and u != self.env.user and self.company_id in u.company_ids)
             for manager in managers:
                 if self.with_user(manager).with_context(allowed_company_ids=[self.company_id.id]).has_access('read'):
