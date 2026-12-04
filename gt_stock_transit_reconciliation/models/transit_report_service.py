@@ -59,7 +59,7 @@ class Journey(models.Model):
 
     def action_print_financial_statement(self):
         self.env['gt.transit.report.service']._documents(self._name, self.ids, manager=True)
-        return self.env.ref(GROUP + 'action_statement_report').report_action(self, data={'include_financial': True})
+        return self.env.ref(GROUP + 'action_statement_report').with_context(include_financial=True).report_action(self)
 
 
 class CaseReport(models.AbstractModel):

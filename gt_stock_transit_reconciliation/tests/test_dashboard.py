@@ -131,9 +131,16 @@ class TestDashboard(TransitCase):
         self.assertIn(b'superseded', html)
 
     def test_p5_37_38_snapshot_freshness_not_healthy_before_sync(self):
-        result = self.dashboard.get_dashboard({'product_id': self.product.id})
+        result = self.dashboard.get_dashboard()
         self.assertTrue(result['stale'])
         self.assertEqual(result['health']['state'], 'no_sync')
+
+    def test_p5_empty_cohort_keeps_company_health_scope(self):
+        self.sync_route()
+        result = self.dashboard.get_dashboard({'product_id': self.lot_product.id})
+        self.assertFalse(result['stale'])
+        self.assertTrue(result['health']['last_success'])
+        self.assertNotEqual(result['health']['state'], 'no_sync')
 
     def test_p5_47_quantity_aggregators_disabled(self):
         for model, names in [('gt.transit.reconciliation.line', ['gross_dispatched', 'gross_received']),
@@ -181,6 +188,11 @@ class TestDashboard(TransitCase):
         self.assertIn(b'Stock Transit Reconciliation Statement', html)
         self.assertNotIn(b'Known outstanding', html)
         self.assertEqual(journey.line_ids.outstanding, 30)
+        action = journey.with_user(self.manager).action_print_financial_statement()
+        self.assertTrue(action['context']['include_financial'])
+        self.assertFalse(action.get('data'))
+        with self.assertRaises(AccessError):
+            journey.with_user(self.user).action_print_financial_statement()
 
     def test_p5_53_54_55_report_security(self):
         journey, d, r = self.sync_route()

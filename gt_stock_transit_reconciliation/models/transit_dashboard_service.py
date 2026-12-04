@@ -182,14 +182,17 @@ class Dashboard(models.AbstractModel):
         freshness = journey._read_group(domain, [], ['aging_calculated_at:min', 'last_successful_refresh:max', '__count'])[0]
         missing_age = journey.search_count(domain + [('aging_calculated_at', '=', False)])
         health = self.env['gt.transit.batch'].get_operational_summary([clean['company_id']])[0]
-        stale = not freshness[0] or missing_age or freshness[0] < fields.Datetime.now() - timedelta(hours=2)
-        state = 'failure' if health['failed_work_count'] else 'processing' if health['pending_work_count'] else 'no_sync' if not freshness[1] else 'stale' if stale else 'warning' if health['warning_count'] else 'healthy'
+        cutoff = fields.Datetime.now() - timedelta(hours=2)
+        stale = bool(freshness[2] and (not freshness[0] or missing_age or freshness[0] < cutoff))
+        company_missing_age = journey.search_count([('company_id', '=', clean['company_id']), ('aging_calculated_at', '=', False)])
+        company_stale = company_missing_age or not health['oldest_aging_snapshot'] or health['oldest_aging_snapshot'] < cutoff
+        state = 'failure' if health['failed_work_count'] else 'processing' if health['pending_work_count'] else 'no_sync' if not health['latest_successful_refresh'] else 'stale' if company_stale else 'warning' if health['warning_count'] else 'healthy'
         manager = self.env.user.has_group(GROUP + 'group_manager')
         result = {'filters': clean, 'kpis': kpis, 'aging': aging, 'routes': list(routes.values())[:200],
             'routes_truncated': len(routes) > 200, 'categories': categories, 'case_states': states, 'workload': list(workload.values()),
             'attention': attention_rows, 'calculated_at': fields.Datetime.now(), 'oldest_aging_snapshot': freshness[0],
             'aging_missing_count': missing_age, 'stale': bool(stale), 'capabilities': {'financial': manager, 'administration': manager},
-            'health': {'state': state, 'last_success': freshness[1], 'pending': health['pending_work_count'],
+            'health': {'state': state, 'last_success': health['latest_successful_refresh'], 'pending': health['pending_work_count'],
                        'failed': health['failed_work_count'], 'warnings': health['warning_count'], 'scope': _('Entire selected company')},
             'warnings': [_('Current snapshots for selected completed dispatches; related receipts are included regardless of receipt date.')],
             'aging_population': kpis['active']}
