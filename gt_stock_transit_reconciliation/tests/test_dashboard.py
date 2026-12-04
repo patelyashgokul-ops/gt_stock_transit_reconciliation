@@ -105,6 +105,9 @@ class TestDashboard(TransitCase):
         self.assertEqual(result['kpis']['possibly_overdue'], 0)
         self.assertEqual(result['financial'][0]['known_overdue_value'], 800)
         self.assertEqual(result['financial'][0]['known_value'], 800)
+        action = self.dashboard.get_action('financial_overdue', {'product_id': self.product.id})
+        rows = self.env[action['res_model']].with_user(self.manager).search(action['domain'])
+        self.assertEqual(sum(rows.mapped('definitely_overdue_value')), 800)
         completed, _, _ = self.sync_route(received=100)
         result = self.dashboard.get_dashboard({'product_id': self.product.id})
         self.assertEqual(result['routes'][0]['on_time'], 1)
@@ -168,6 +171,8 @@ class TestDashboard(TransitCase):
         result = self.dashboard.get_dashboard({'product_id': self.product.id})
         self.assertEqual(result['financial'][0]['missing_cost_count'], 1)
         self.assertEqual(result['kpis']['active'], 1)
+        action = self.dashboard.get_action('financial_missing', {'product_id': self.product.id})
+        self.assertEqual(self.env[action['res_model']].with_user(self.manager).search_count(action['domain']), 1)
 
     def test_p5_31_missing_legacy_snapshot_warns_without_fabricated_value(self):
         journey, _, _ = self.sync_route()
@@ -187,8 +192,9 @@ class TestDashboard(TransitCase):
         self.assertNotIn('financial', result)
         self.assertNotIn('synchronization', result)
         self.assertFalse(result['capabilities']['financial'])
-        with self.assertRaises(AccessError):
-            self.normal_dashboard.get_action('financial')
+        for operation in ('financial', 'financial_overdue', 'financial_missing'):
+            with self.assertRaises(AccessError):
+                self.normal_dashboard.get_action(operation)
         with self.assertRaises(AccessError):
             self.env['gt.transit.exposure'].with_user(self.user).get_totals([self.a.id])
 

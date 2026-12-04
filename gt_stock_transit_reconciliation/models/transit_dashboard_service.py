@@ -3,6 +3,7 @@ from datetime import timedelta
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
 from odoo.fields import Domain
+from .transit_exposure import MISSING_COST_STATUSES
 
 GROUP = 'gt_stock_transit_reconciliation.'
 ACTIVE_CASES = ['open', 'investigating', 'pending_approval', 'rejected', 'reopened']
@@ -260,10 +261,14 @@ class Dashboard(models.AbstractModel):
                 if key is not False and (type(key) is not int or key < 1):
                     raise ValidationError(_('Select an investigator.'))
                 domain.append(('responsible_id', '=', key))
-        elif operation == 'financial':
+        elif operation in ('financial', 'financial_overdue', 'financial_missing'):
             self.env['gt.transit.engine']._authorize(self.env['res.company'].browse(clean['company_id']))
             model = 'gt.transit.exposure'
             domain = [('current', '=', True), ('reconciliation_id', 'any', domain)]
+            if operation == 'financial_overdue':
+                domain.append(('definitely_overdue_value', '>', 0))
+            elif operation == 'financial_missing':
+                domain.append(('cost_status', 'in', MISSING_COST_STATUSES))
         elif operation != 'attention':
             raise ValidationError(_('Select a supported dashboard operation.'))
         if source_id is not None or destination_id is not None:

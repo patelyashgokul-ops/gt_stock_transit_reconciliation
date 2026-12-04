@@ -4,6 +4,8 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
 from .reconciliation_engine import digest
 
+MISSING_COST_STATUSES = ('unavailable', 'invalid', 'zero_unverified')
+
 
 class Exposure(models.Model):
     _name = 'gt.transit.exposure'
@@ -183,7 +185,7 @@ class Exposure(models.Model):
             result.append({'company_id': company_id, 'currency_id': currency_id, 'currency': currency.name,
                 'known_value': sum(r['known_value'] for r in selected),
                 'known_overdue_value': sum(r['known_overdue_value'] for r in selected),
-                'missing_cost_count': sum(r['line_count'] for r in selected if r['cost_status'] in ('unavailable', 'invalid', 'zero_unverified')),
+                'missing_cost_count': sum(r['line_count'] for r in selected if r['cost_status'] in MISSING_COST_STATUSES),
                 'uncertain_count': sum(r['line_count'] for r in selected if r['cost_status'] == 'uncertain'),
                 'excluded_count': sum(r['line_count'] for r in selected if r['cost_status'] == 'third_party'),
                 'oldest_checked_at': min((r['oldest_checked_at'] for r in selected if r['oldest_checked_at']), default=False),
