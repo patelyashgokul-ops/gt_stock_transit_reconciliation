@@ -5,12 +5,13 @@ from .quantities import physical_quantities
 class Line(models.Model):
     _name = 'gt.transit.reconciliation.line'
     _description = 'Transit product tracking identity'
+    _rec_name = 'product_id'
     _inherit = 'gt.transit.protected'
     _check_company_auto = True
     reconciliation_id = fields.Many2one('gt.transit.reconciliation', required=True, ondelete='restrict', check_company=True, index=True)
     company_id = fields.Many2one(related='reconciliation_id.company_id', store=True, index=True)
     product_id = fields.Many2one('product.product', required=True, check_company=True, index=True)
-    uom_id = fields.Many2one('uom.uom', required=True)
+    uom_id = fields.Many2one('uom.uom', required=True, string='Reference Unit of Measure')
     lot_id = fields.Many2one('stock.lot', check_company=True)
     owner_id = fields.Many2one('res.partner', check_company=True)
     planned_quantity = fields.Float(aggregator=False)

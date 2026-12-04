@@ -15,7 +15,7 @@ class Case(models.Model):
     responsible_id = fields.Many2one('res.users', check_company=True, index=True)
     reported_at = fields.Datetime(default=fields.Datetime.now, readonly=True)
     quantity = fields.Float(aggregator=False)
-    uom_id = fields.Many2one('uom.uom')
+    uom_id = fields.Many2one('uom.uom', string='Unit of Measure')
     description = fields.Text()
     proposed_resolution = fields.Text()
     resolution_evidence = fields.Text()
