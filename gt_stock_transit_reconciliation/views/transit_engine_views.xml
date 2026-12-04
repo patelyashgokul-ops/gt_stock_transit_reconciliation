@@ -40,6 +40,13 @@
         </div>
       </xpath>
       <xpath expr="//notebook" position="inside">
+        <page string="Source chain">
+          <field name="anchor_move_id"/>
+          <field name="source_move_ids"><list create="false" edit="false" delete="false">
+            <field name="reference"/><field name="product_id"/><field name="state"/>
+            <field name="location_id"/><field name="location_dest_id"/>
+          </list></field>
+        </page>
         <page string="Engine findings"><field name="finding_ids"><list create="false" edit="false" delete="false"><field name="code"/><field name="severity"/><field name="detail"/><field name="source_revision"/></list></field></page>
       </xpath>
     </field>

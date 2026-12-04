@@ -250,7 +250,7 @@ class Engine(models.AbstractModel):
                     # dispatch. Preserve that document's immutable receipt anchor.
                     orphans = self.env['gt.transit.reconciliation'].search([
                         ('company_id', '=', company.id), ('anchor_move_id', 'in', moves.ids),
-                        ('source_warehouse_id', '=', False), ('identity_key', '=like', 'receipt:%')])
+                        ('identity_key', '=like', 'receipt:%')])
                     if len(orphans) == 1 and len(anchors) == 1:
                         document = orphans
                 if not document:
@@ -419,6 +419,8 @@ class Engine(models.AbstractModel):
             [(w.id, w.view_location_id.id) for w in self.env['stock.warehouse'].search([('company_id', '=', journey.company_id.id)])],
             journey.route_policy_id.id, journey.route_policy_id.duration_hours, journey.route_policy_id.responsible_id.id,
             self.env['decimal.precision'].precision_get('Product Unit')])
+        if set(journey.source_move_ids.ids) != set(moves.ids):
+            journey.sudo().write({'source_move_ids': [(6, 0, moves.ids)]})
         if revision == journey.source_revision:
             return
         # Lock all source identities before allocation checks, in deterministic order.
@@ -524,6 +526,8 @@ class Reconciliation(models.Model):
     _inherit = 'gt.transit.reconciliation'
     anchor_move_id = fields.Many2one('stock.move', check_company=True, index=True, ondelete='restrict')
     finding_ids = fields.One2many('gt.transit.finding', 'reconciliation_id')
+    source_move_ids = fields.Many2many('stock.move', 'gt_transit_journey_source_move_rel',
+        check_company=True, string='Reviewed source chain')
 
     def action_refresh(self):
         self.ensure_one()

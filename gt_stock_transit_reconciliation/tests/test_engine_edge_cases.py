@@ -140,3 +140,29 @@ class TestEngineEdgeCases(TransitCase):
         self.assertEqual(journey.identity_key, anchor)
         self.assertEqual(journey.physical_status, 'matched')
         self.assertEqual(self.sync(receipt), journey)
+
+    def test_manual_matching_and_revocation_preserve_all_stock_rows(self):
+        dispatch, receipt, journey = self.unlinked()
+        def snapshot():
+            self.env.flush_all()
+            result = {}
+            for table in ['stock_move', 'stock_move_line', 'stock_quant', 'stock_valuation_layer',
+                          'account_move', 'account_move_line']:
+                self.env.cr.execute('SELECT to_regclass(%s)', [table])
+                if self.env.cr.fetchone()[0]:
+                    # Table names are fixed literals in this test, never RPC data.
+                    self.env.cr.execute("SELECT md5(coalesce(string_agg(row_to_json(t)::text, '' ORDER BY id), '')) FROM " + table + ' t')
+                    result[table] = self.env.cr.fetchone()[0]
+            return result
+        before = snapshot()
+        wizard = self.wizard(journey, receipt)
+        wizard.action_preview()
+        wizard.action_confirm()
+        self.assertEqual(snapshot(), before)
+        manual = journey.move_link_ids.filtered(lambda link: link.attribution_method == 'manual')
+        revoke = self.wizard(journey, receipt)
+        revoke.revoke_link_id = manual
+        revoke.action_preview()
+        revoke.action_confirm()
+        self.assertEqual(snapshot(), before)
+        self.assertFalse(manual.active)
