@@ -448,5 +448,59 @@ class TestPhase3(TransitCase):
         with self.assertRaises(AccessError):
             case.message_post(body='private', partner_ids=self.outsider.partner_id.ids)
 
+    def test_p3_received_later_and_documentation_resolution(self):
+        for resolution in ['received_later', 'documentation_correction']:
+            journey, dispatch, _ = self.route()
+            case = self.case(journey)
+            later = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+            later.move_orig_ids = dispatch
+            journey.action_refresh()
+            case = self.prepare(case, 0, resolution)
+            case.write({'stock_move_ids': [(6, 0, later.ids)]})
+            case.action_submit_resolution()
+            case.with_user(self.reviewer).action_approve_resolution()
+            self.assertEqual(case.status, 'resolved')
+            self.assertEqual(journey.line_ids.outstanding, 0)
+
+    def test_p3_return_resolution_requires_actual_return(self):
+        journey, dispatch, _ = self.route()
+        case = self.case(journey)
+        returned = self.completed_move(self.product, self.company_transit, self.wa.lot_stock_id, 10)
+        returned.origin_returned_move_id = dispatch
+        journey.action_refresh()
+        case = self.prepare(case, 0, 'returned_to_source')
+        case.write({'stock_move_ids': [(6, 0, returned.ids)]})
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        self.assertEqual(journey.line_ids.dispatch_reversals, 10)
+        self.assertEqual(case.status, 'resolved')
+
+    def test_p3_matching_review_resolution(self):
+        journey, _, _ = self.route()
+        case = self.case(journey)
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        wizard = self.env['gt.transit.match.wizard'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'move_line_id': receipt.move_line_ids.id,
+            'quantity': 10, 'justification': 'Verified signed receipt explicitly establishes this shipment.'})
+        wizard.action_preview()
+        wizard.action_confirm()
+        link = journey.move_link_ids.filtered(lambda l: l.attribution_method == 'manual')
+        case = self.prepare(case, 0, 'matching_correction')
+        case.write({'matching_link_id': link.id})
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution()
+        self.assertEqual(case.status, 'resolved')
+        self.assertEqual(journey.line_ids.outstanding, 0)
+
+    def test_p3_batch_service_authorization(self):
+        journey = self.route()[0]
+        service = self.env['gt.transit.batch'].with_user(self.manager)
+        self.assertEqual(service._financial_inputs(journey)['lines'][0]['reference_uom_id'], self.product.uom_id.id)
+        self.assertIn(journey, service._aging_candidates(self.a))
+        with self.assertRaises(AccessError):
+            service.with_user(self.user)._eligible_overdue(self.a)
+        with self.assertRaises(ValidationError):
+            service._aging_candidates(self.a, limit=101)
+
 
 from odoo import fields
