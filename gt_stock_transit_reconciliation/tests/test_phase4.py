@@ -83,6 +83,8 @@ class TestPhase4(TransitCase):
         self.request(r)
         self.sync(d)
         self.assertEqual(j.line_ids.outstanding, 100)
+        self.assertEqual(self.env['gt.transit.reconciliation'].search_count([
+            ('company_id', '=', self.a.id), ('anchor_move_id', '!=', False)]), 1)
 
     def test_p4_07_irrelevant_excluded(self):
         move = self.completed_move(self.product, self.wa.lot_stock_id, self.w2.lot_stock_id)
@@ -567,6 +569,14 @@ class TestPhase4(TransitCase):
         current = j.exposure_ids.filtered('current')
         self.assertEqual(current.cost_status, 'uncertain')
         self.assertEqual(self.financial.get_totals(self.a.ids)[0]['uncertain_count'], 1)
+
+    def test_p4_known_source_boundary_correction_is_registered(self):
+        d, r = self.route()
+        j = self.sync(d)
+        d.location_dest_id = self.wa.wh_output_stock_loc_id
+        job = self.jobs._request(d.with_user(self.manager), 'recovery')
+        self.assertTrue(job)
+        self.assertEqual(job.state, 'pending')
 
     def test_p4_24_35_historical_unmatched_business_result(self):
         d = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)

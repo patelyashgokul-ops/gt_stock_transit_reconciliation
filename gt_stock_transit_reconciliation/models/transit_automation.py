@@ -125,7 +125,9 @@ class Job(models.Model):
             engine._lock(company)
             cfg = self.env['gt.transit.automation.config'].search([('company_id', '=', company.id)], limit=1)
             for move in moves.filtered(lambda m: m.company_id == company).sorted('id'):
-                if not engine._boundary(move):
+                if not engine._boundary(move) and not self.env['gt.transit.reconciliation'].search_count([
+                        ('company_id', '=', company.id), '|', ('anchor_move_id', '=', move.id),
+                        ('source_move_ids', 'in', move.ids)], limit=1):
                     continue
                 job = self.search([('company_id', '=', company.id), ('source_id', '=', move.id)], limit=1)
                 now = fields.Datetime.now()
@@ -247,11 +249,19 @@ class Automation(models.AbstractModel):
                 with self.env.cr.savepoint():
                     if not job.move_id.exists():
                         raise ValidationError('Source no longer available.')
-                    graph = engine._graph(job.move_id, cfg.company_id)
+                    known = self.env['gt.transit.reconciliation'].search([
+                        ('company_id', '=', cfg.company_id.id), '|', ('anchor_move_id', '=', job.move_id.id),
+                        ('source_move_ids', 'in', job.move_id.ids)], limit=101)
+                    if len(known) > 100:
+                        raise ValidationError('Source is associated with too many journeys; request a bounded manager review.')
+                    # Cancellation and authorized source corrections may remove live edges.
+                    # Retain previously reviewed source membership, exactly as manual refresh does.
+                    seeds = job.move_id | known.anchor_move_id | known.source_move_ids | known.move_link_ids.move_id
+                    graph = engine._graph(seeds, cfg.company_id)
                     previous = self.env['gt.transit.reconciliation'].search([('company_id', '=', cfg.company_id.id),
                         ('anchor_move_id', 'in', graph.ids)])
                     before = {j.id: j.source_revision for j in previous}
-                    journeys = engine._sync_moves(job.move_id)
+                    journeys = engine._sync_moves(seeds, known if len(known) == 1 else None)
                     for journey in journeys.filtered(lambda j: j.deadline_status == 'no_policy' and any(l.outstanding > 0 for l in j.line_ids)):
                         if cfg.alert_enabled:
                             period = (fields.Date.today() - fields.Date.to_date(journey.create_date)).days // cfg.reminder_days
