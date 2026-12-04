@@ -112,3 +112,31 @@ class TestEngineEdgeCases(TransitCase):
         journey = self.sync(dispatch)
         self.assertEqual(journey.physical_status, 'unmatched')
         self.assertEqual(journey.line_ids.gross_received, 0)
+
+    def test_privileged_fact_creation_ignores_context_defaults(self):
+        dispatch, receipt = self.pair(10, 5)
+        engine = self.env['gt.transit.engine'].with_user(self.manager).with_context(
+            default_physical_status='matched', default_source_revision='forged',
+            default_gross_dispatched=999, default_gross_received=999,
+            default_investigation_status='closed', default_acting_manager_id=self.outsider.id)
+        journey = engine._sync_moves(dispatch.with_user(self.manager))
+        self.assertEqual(journey.investigation_status, 'none')
+        self.assertEqual(journey.line_ids.net_dispatched, 10)
+        self.assertEqual(journey.line_ids.net_received, 5)
+        self.assertEqual(journey.physical_status, 'partially_received')
+        self.assertFalse(journey.move_link_ids.acting_manager_id)
+
+    def test_orphan_receipt_preserves_anchor_when_dispatch_is_linked(self):
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        journey = self.sync(receipt)
+        anchor = journey.identity_key
+        self.assertEqual(journey.physical_status, 'unmatched')
+        self.assertFalse(journey.source_warehouse_id)
+        self.assertEqual(journey.line_ids.net_received, 10)
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        receipt.move_orig_ids = dispatch
+        refreshed = self.sync(dispatch)
+        self.assertEqual(refreshed, journey)
+        self.assertEqual(journey.identity_key, anchor)
+        self.assertEqual(journey.physical_status, 'matched')
+        self.assertEqual(self.sync(receipt), journey)

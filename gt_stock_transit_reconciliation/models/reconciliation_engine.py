@@ -201,6 +201,29 @@ class Engine(models.AbstractModel):
         return (source if len(source) == 1 else self.env['stock.warehouse'],
                 destinations if len(destinations) == 1 else self.env['stock.warehouse'], transit)
 
+    def _sync_receipts(self, moves, journey=None):
+        receipts = moves.filtered(lambda m: self._boundary(m) == 'receipt' and not m.origin_returned_move_id)
+        if not receipts:
+            raise UserError('No eligible transit boundary was found.')
+        documents = self.env['gt.transit.reconciliation']
+        for anchor in sorted({'receipt:' + self._anchor(m) for m in receipts}):
+            own = receipts.filtered(lambda m: 'receipt:' + self._anchor(m) == anchor)
+            record = journey or documents.search([('company_id', '=', moves.company_id.id), ('identity_key', '=', anchor)])
+            if not record:
+                location = own[0].location_id
+                if location.company_id and location.company_id != moves.company_id:
+                    raise AccessError('Transit location belongs to another company.')
+                warehouses = self._warehouse(own[0].location_dest_id, moves.company_id)
+                record = documents.sudo().with_context({}).create({
+                    'company_id': moves.company_id.id, 'identity_key': anchor, 'anchor_move_id': own[0].id,
+                    'source_warehouse_id': False,
+                    'destination_warehouse_id': warehouses.id if len(warehouses) == 1 else False,
+                    'transit_location_id': location.id})
+                record = record.with_env(self.env)
+            self._calculate(record, moves, self.env['stock.move'], [])
+            documents |= record
+        return documents
+
     def _sync_moves(self, seeds, journey=None):
         company = journey.company_id if journey else seeds.company_id
         company.ensure_one()
@@ -212,26 +235,44 @@ class Engine(models.AbstractModel):
             moves = self._graph(seeds, company)
             dispatches = moves.filtered(lambda m: self._boundary(m) == 'dispatch' and not m.origin_returned_move_id)
             graph_anchors = sorted(set(self._anchor(m) for m in dispatches))
-            if journey:
+            receipt_anchor = journey and journey.identity_key.startswith('receipt:')
+            if journey and not receipt_anchor:
                 dispatches = dispatches.filtered(lambda m: self._anchor(m) == journey.identity_key)
             if not dispatches:
-                raise UserError('No eligible dispatch boundary with a proven journey was found.')
+                return self._sync_receipts(moves, journey)
             anchors = sorted(set(self._anchor(m) for m in dispatches))
             documents = self.env['gt.transit.reconciliation']
             for anchor in anchors:
                 own = dispatches.filtered(lambda m: self._anchor(m) == anchor)
                 document = journey or self.env['gt.transit.reconciliation'].search([('company_id', '=', company.id), ('identity_key', '=', anchor)])
                 if not document:
+                    # A previously orphaned receipt may acquire its first proven
+                    # dispatch. Preserve that document's immutable receipt anchor.
+                    orphans = self.env['gt.transit.reconciliation'].search([
+                        ('company_id', '=', company.id), ('anchor_move_id', 'in', moves.ids),
+                        ('source_warehouse_id', '=', False), ('identity_key', '=like', 'receipt:%')])
+                    if len(orphans) == 1 and len(anchors) == 1:
+                        document = orphans
+                if not document:
                     source, dest, transit = self._route(own[0], moves)
                     policy = self.env['gt.transit.route.policy'].search([('company_id', '=', company.id),
                         ('source_warehouse_id', '=', source.id), ('destination_warehouse_id', '=', dest.id),
                         ('transit_location_id', '=', transit.id)], limit=1)
-                    document = self.env['gt.transit.reconciliation'].sudo().create({
+                    document = self.env['gt.transit.reconciliation'].sudo().with_context({}).create({
                         'identity_key': anchor, 'company_id': company.id,
                         'source_warehouse_id': source.id, 'destination_warehouse_id': dest.id,
                         'transit_location_id': transit.id, 'anchor_move_id': own[0].id,
                         'route_policy_id': policy.id, 'responsible_id': policy.responsible_id.id})
                     document = document.with_env(self.env)
+                elif not document.source_warehouse_id or not document.destination_warehouse_id:
+                    source, dest, transit = self._route(own[0], moves)
+                    resolved = {}
+                    if source and not document.source_warehouse_id:
+                        resolved['source_warehouse_id'] = source.id
+                    if dest and not document.destination_warehouse_id:
+                        resolved['destination_warehouse_id'] = dest.id
+                    if resolved:
+                        document.sudo().write(resolved)
                 if not document.source_warehouse_id or not document.destination_warehouse_id:
                     source, dest, transit = self._route(own[0], moves)
                     document.sudo().write({
@@ -253,6 +294,11 @@ class Engine(models.AbstractModel):
         expected = {'dispatch': journey.source_warehouse_id, 'receipt': journey.destination_warehouse_id}
         accepted = {}
         receipt_roots = {}
+        existing_allocations = self.env['gt.transit.move.link'].sudo().search([('move_id', 'in', moves.ids)])
+        manual_capacity = defaultdict(float)
+        for allocation in existing_allocations.filtered(lambda l: l.attribution_method == 'manual'):
+            manual_capacity[allocation.move_line_id.id] += allocation.normalized_quantity
+        own_anchors = {self._anchor(m) for m in dispatches}
         if not journey.source_warehouse_id or not journey.destination_warehouse_id:
             finding('missing_linkage', 'warehouse', 'uncertain', 'A warehouse boundary is missing or ambiguous; known completed facts remain visible.')
         for m in moves:
@@ -268,20 +314,24 @@ class Engine(models.AbstractModel):
                 finding('ambiguous_ownership', m.id, 'uncertain', 'Warehouse ownership is missing or shared.')
                 continue
             if wh != expected[kind]:
+                if m.state == 'done' and (m in dispatches or journey.identity_key in self._upstream_anchors(m, moves)):
+                    finding('boundary_conflict', m.id, 'uncertain', 'Source movement no longer agrees with the established warehouse boundaries.')
                 continue
             if kind == 'dispatch' and m not in dispatches:
                 continue
             if kind == 'receipt' and m.state == 'done':
                 roots = self._upstream_anchors(m, moves)
                 receipt_roots[m.id] = roots
-                if roots != {journey.identity_key}:
+                if not own_anchors and journey.identity_key.startswith('receipt:') and not roots:
+                    accepted[m.id] = kind
+                    continue
+                if roots != own_anchors:
                     reviewed = manual.filtered(lambda l: l.move_id == m)
-                    if reviewed and (not roots or journey.identity_key in roots):
+                    if reviewed and (not roots or own_anchors.intersection(roots)):
                         # Explicit review can resolve a pooled source only once
                         # all its quantities have documented manual attribution.
-                        allocations = self.env['gt.transit.move.link'].sudo().search([('move_id', '=', m.id), ('attribution_method', '=', 'manual')])
                         fully_allocated = all(ml.product_id.uom_id.compare(
-                            sum(allocations.filtered(lambda l: l.move_line_id == ml).mapped('normalized_quantity')),
+                            manual_capacity[ml.id],
                             self._quantity(ml)) == 0 for ml in m.move_line_ids)
                         if fully_allocated:
                             continue
@@ -333,13 +383,13 @@ class Engine(models.AbstractModel):
             contributions = [c for c in contributions if c[0] != link.move_line_id]
             roots = receipt_roots.get(link.move_id.id, set())
             conflict = (link.move_id.state != 'done' or self._boundary(link.move_id) != link.contribution_type or
-                (link.contribution_type == 'receipt' and len(roots) == 1 and journey.identity_key not in roots))
+                (link.contribution_type == 'receipt' and len(roots) == 1 and not own_anchors.intersection(roots)))
             if conflict:
                 finding('manual_conflict', link.id, 'uncertain', 'Manual evidence retained; automatic source attribution differs.')
             if link.move_id.state != 'done':
                 continue
             contributions.append((link.move_line_id, link.contribution_type, link.normalized_quantity, 'manual', link))
-            if link.product_id.uom_id.compare(link.normalized_quantity, self._quantity(link.move_line_id)) < 0:
+            if link.product_id.uom_id.compare(manual_capacity[link.move_line_id.id], self._quantity(link.move_line_id)) < 0:
                 finding('unallocated_quantity', link.move_line_id.id, 'uncertain', 'Part of this actual source contribution remains unallocated for manager review.')
         # Other journeys' allocations must never be reused.
         all_links = self.env['gt.transit.move.link'].sudo().search([('move_line_id', 'in', [c[0].id for c in contributions]), ('reconciliation_id', '!=', journey.id)])
@@ -396,7 +446,7 @@ class Engine(models.AbstractModel):
             line = old_lines.get(key)
             product = self.env['product.product'].browse(key[0])
             if not line:
-                line = self.env['gt.transit.reconciliation.line'].sudo().create({'reconciliation_id': journey.id,
+                line = self.env['gt.transit.reconciliation.line'].sudo().with_context({}).create({'reconciliation_id': journey.id,
                     'product_id': key[0], 'lot_id': key[1], 'owner_id': key[2], 'uom_id': product.uom_id.id})
             totals = defaultdict(float)
             for ml, kind, qty, method, manual_link in entries:
@@ -409,7 +459,7 @@ class Engine(models.AbstractModel):
                         'original_quantity': ml.quantity, 'contribution_type': kind, 'attribution_method': 'chain',
                         'movement_at': ml.move_id.date, 'source_revision': revision, 'allocation_key': allocation_key,
                         'source_location_id': ml.location_id.id, 'destination_location_id': ml.location_dest_id.id, 'active': True}
-                    link.write(vals) if link else self.env['gt.transit.move.link'].sudo().create(vals)
+                    link.write(vals) if link else self.env['gt.transit.move.link'].sudo().with_context({}).create(vals)
             quantities = physical_quantities(product.uom_id, totals['dispatch'], totals['receipt'],
                 totals['dispatch_reversal'], totals['receipt_reversal'])
             nd, nr = quantities['net_dispatched'], quantities['net_received']
@@ -454,7 +504,7 @@ class Engine(models.AbstractModel):
         by_key = {f.key: f for f in findings}
         for key, vals in warnings.items():
             vals = dict(vals, active=True, source_revision=revision)
-            by_key[key].write(vals) if key in by_key else self.env['gt.transit.finding'].sudo().create(dict(vals, key=key, reconciliation_id=journey.id))
+            by_key[key].write(vals) if key in by_key else self.env['gt.transit.finding'].sudo().with_context({}).create(dict(vals, key=key, reconciliation_id=journey.id))
         findings.filtered(lambda f: f.key not in warnings and f.active).write({'active': False})
         prior = journey.source_revision
         first_dispatch = min((m.date for m in dispatches if m.state == 'done'), default=False)

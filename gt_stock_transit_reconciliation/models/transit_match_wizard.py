@@ -109,9 +109,9 @@ class MatchWizard(models.TransientModel):
             else:
                 line = journey.line_ids.filtered(lambda l: l.product_id == ml.product_id and l.lot_id == ml.lot_id and l.owner_id == ml.owner_id)
                 if not line:
-                    line = self.env['gt.transit.reconciliation.line'].sudo().create({'reconciliation_id': journey.id,
+                    line = self.env['gt.transit.reconciliation.line'].sudo().with_context({}).create({'reconciliation_id': journey.id,
                         'product_id': ml.product_id.id, 'lot_id': ml.lot_id.id, 'owner_id': ml.owner_id.id, 'uom_id': ml.product_id.uom_id.id})
-                self.env['gt.transit.move.link'].sudo().create({'reconciliation_id': journey.id, 'line_id': line.id,
+                self.env['gt.transit.move.link'].sudo().with_context({}).create({'reconciliation_id': journey.id, 'line_id': line.id,
                     'move_id': ml.move_id.id, 'move_line_id': ml.id, 'source_uom_id': ml.uom_id.id,
                     'normalized_quantity': self.quantity, 'original_quantity': ml.quantity, 'contribution_type': kind,
                     'attribution_method': 'manual', 'movement_at': ml.move_id.date, 'source_revision': revision,
