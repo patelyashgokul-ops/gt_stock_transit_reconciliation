@@ -211,6 +211,8 @@ class Case(models.Model):
                 raise ValidationError('Use the affected product reference UoM.')
             if case.uom_id and not math.isclose(case.quantity, case.uom_id.round(case.quantity), abs_tol=1e-9, rel_tol=1e-9):
                 raise ValidationError('Reported quantity must comply with the reference UoM precision.')
+            if case.discrepancy_type == 'damage' and case.product_id.tracking == 'serial' and case.quantity != 1:
+                raise ValidationError('A damage report for one serial identity must report exactly one unit.')
             if case.reason_id.discrepancy_type and case.reason_id.discrepancy_type != case.discrepancy_type:
                 raise ValidationError('Reason is not applicable to this discrepancy type.')
             if case.reason_id.applicable_type_ids and case.discrepancy_type not in case.reason_id.applicable_type_ids.mapped('code'):

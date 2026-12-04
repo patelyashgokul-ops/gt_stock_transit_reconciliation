@@ -273,6 +273,13 @@ class TestPhase3(TransitCase):
         second = self.env['gt.transit.discrepancy'].with_user(self.manager).create(vals)
         self.assertTrue(second.damage_overlap)
         self.assertTrue(first.damage_overlap)
+        lot = self.env['stock.lot'].create({'name': 'DAMAGED-SERIAL', 'product_id': self.serial_product.id, 'company_id': self.a.id})
+        dispatch, _ = self.dispatch_and_receipt(self.serial_product, quantity=1, lot=lot)
+        serial_journey = self.sync(dispatch)
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.env['gt.transit.discrepancy'].with_user(self.manager).create(dict(vals,
+                reconciliation_id=serial_journey.id, line_id=serial_journey.line_ids.id, quantity=0.5,
+                uom_id=self.serial_product.uom_id.id))
 
     def test_p3_52_56_late_receipt_reopens(self):
         journey, dispatch, _ = self.route()
