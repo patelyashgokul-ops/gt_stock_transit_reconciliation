@@ -1,0 +1,1 @@
+<odoo><record id="group_user" model="res.groups"><field name="name">Stock Transit Reconciliation User</field><field name="implied_ids" eval="[(4, ref('stock.group_stock_user'))]"/></record><record id="group_manager" model="res.groups"><field name="name">Stock Transit Reconciliation Manager</field><field name="implied_ids" eval="[(4, ref('group_user'))]"/></record></odoo>

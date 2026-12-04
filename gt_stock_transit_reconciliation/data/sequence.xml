@@ -1,0 +1,1 @@
+<odoo><record id="sequence_case" model="ir.sequence"><field name="name">Transit Case</field><field name="code">gt.transit.discrepancy</field><field name="prefix">TC/</field><field name="padding">6</field></record></odoo>

@@ -1,0 +1,14 @@
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, ValidationError
+
+class Reason(models.Model):
+    _name = 'gt.transit.reason'
+    _description = 'Transit discrepancy reason'
+    name = fields.Char(required=True)
+    code = fields.Char(required=True)
+    company_id = fields.Many2one('res.company', index=True)
+    active = fields.Boolean(default=True)
+    description = fields.Text()
+    evidence_required = fields.Boolean()
+    discrepancy_type = fields.Selection([('shortage', 'Shortage'), ('excess_receipt', 'Excess Receipt'), ('damage', 'Damage'), ('missing_lot', 'Missing Lot'), ('unexpected_lot', 'Unexpected Lot'), ('missing_serial', 'Missing Serial'), ('unexpected_serial', 'Unexpected Serial'), ('overdue_transit', 'Overdue Transit'), ('missing_movement_linkage', 'Missing Movement Linkage'), ('ambiguous_movement_attribution', 'Ambiguous Movement Attribution'), ('other', 'Other')])
+    _code_unique = models.UniqueIndex('(COALESCE(company_id, 0), code)')
