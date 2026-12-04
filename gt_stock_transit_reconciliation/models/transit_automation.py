@@ -187,7 +187,7 @@ class Execution(models.Model):
             ('outcome', 'in', ['success', 'warning', 'unmatched']),
             ('job_id.state', 'in', ['completed', 'cancelled'])], limit=cfg.batch_size)
         # Only disposable execution rows. Business records and failed work are never deleted.
-        super(Execution, records.sudo()).unlink()
+        models.Model.unlink(records.sudo())
 
 
 class Automation(models.AbstractModel):
@@ -230,6 +230,7 @@ class Automation(models.AbstractModel):
         engine = self.env['gt.transit.engine']
         # Same lock order as the single authoritative engine; no queue-before-company deadlock.
         engine._lock(cfg.company_id)
+        self.env['gt.transit.sync.job'].flush_model(['company_id', 'state', 'next_at', 'priority'])
         self.env.cr.execute('''SELECT id FROM gt_transit_sync_job WHERE company_id=%s
             AND state IN ('pending','retry_scheduled') AND next_at<=%s
             ORDER BY priority DESC,id FOR UPDATE SKIP LOCKED LIMIT %s''',

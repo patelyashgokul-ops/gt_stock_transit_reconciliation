@@ -87,4 +87,4 @@ class Case(models.Model):
 
 class Configuration(models.Model):
     _name = 'gt.transit.automation.config'
-    _inherit = ['gt.transit.automation.config', 'mail.activity.mixin']
+    _inherit = ['gt.transit.automation.config', 'mail.thread', 'mail.activity.mixin']

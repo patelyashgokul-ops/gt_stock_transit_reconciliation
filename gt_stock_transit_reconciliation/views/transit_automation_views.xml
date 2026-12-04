@@ -250,7 +250,7 @@
             <field name="actor_id"/>
           </group>
         </sheet>
-      </form>
+      <header><button name="action_verify_zero" type="object" string="Declare Meaningful Zero Cost"/></header></form>
     </field>
   </record>
   <record id="action_p4_exposure" model="ir.actions.act_window">
@@ -390,4 +390,4 @@
       </search>
     </field>
   </record>
-</odoo>
+<record id="view_zero_cost_wizard" model="ir.ui.view"><field name="name">gt.transit.zero.cost.wizard.form</field><field name="model">gt.transit.zero.cost.wizard</field><field name="arch" type="xml"><form><group><field name="company_id"/><field name="product_id"/><field name="reason"/></group><footer><button name="action_confirm" type="object" string="Record Declaration"/><button special="cancel" string="Cancel"/></footer></form></field></record></odoo>

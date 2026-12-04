@@ -1,7 +1,7 @@
 """Restricted operational estimates; never accounting or physical loss facts."""
 import math
 from odoo import fields, models
-from odoo.exceptions import AccessError
+from odoo.exceptions import AccessError, ValidationError
 from .reconciliation_engine import digest
 
 
@@ -31,7 +31,7 @@ class Exposure(models.Model):
     raw_value = fields.Float(digits=(24, 8))
     cost_basis = fields.Char(default='Current company product cost at calculation time', required=True)
     cost_status = fields.Selection([(k, v) for k, v in [
-        ('known', 'Positive company cost'), ('zero_unverified', 'Unverified zero cost'),
+        ('known', 'Positive company cost'), ('zero_verified', 'Explicitly verified zero cost'), ('zero_unverified', 'Unverified zero cost'),
         ('invalid', 'Invalid cost'), ('unavailable', 'Unavailable cost'),
         ('third_party', 'Third-party ownership excluded'), ('uncertain', 'Uncertain physical attribution'),
         ('not_applicable', 'No outstanding quantity')]], required=True, index=True)
@@ -58,6 +58,9 @@ class Exposure(models.Model):
         products = lines.product_id.with_company(journey.company_id)
         products.check_access('read')
         costs = {p.id: p.standard_price for p in products}
+        attestations = self.env['gt.transit.cost.attestation'].search([('company_id', '=', journey.company_id.id),
+            ('product_id', 'in', products.ids)], order='id desc')
+        verified = {r.product_id.id for r in attestations if r.product_write_at == r.product_id.write_date}
         old = {r.line_id.id: r for r in self.search([('reconciliation_id', '=', journey.id), ('current', '=', True)])}
         now = fields.Datetime.now()
         for line in lines:
@@ -75,7 +78,7 @@ class Exposure(models.Model):
             elif not math.isfinite(cost) or cost < 0:
                 status, warning = 'invalid', 'Negative or non-finite cost excluded.'
             elif cost == 0:
-                status, warning = 'zero_unverified', 'Zero product cost has not been established as meaningful.'
+                status, warning = ('zero_verified', '') if line.product_id.id in verified else ('zero_unverified', 'Zero product cost has not been established as meaningful.')
             known = status == 'known'
             safe_cost = cost if cost is not None and math.isfinite(cost) and cost >= 0 else 0
             raw = qty * safe_cost if known else 0
@@ -85,6 +88,8 @@ class Exposure(models.Model):
                     'quantity': qty, 'unit_cost': safe_cost, 'raw_value': raw,
                     'value': journey.company_id.currency_id.round(raw), 'cost_status': status,
                     'warning': warning, 'source_revision': journey.source_revision or 'legacy'}
+            if status == 'zero_verified':
+                vals['cost_basis'] = 'Current company product zero cost explicitly attested by a reconciliation manager'
             signature = digest(vals)
             previous = old.get(line.id)
             if previous and previous.signature == signature:
@@ -92,6 +97,8 @@ class Exposure(models.Model):
                 continue
             if previous:
                 previous.sudo().write({'current': False})
+                # The partial unique index is immediate; flush supersession before INSERT.
+                previous.flush_recordset(['current'])
             self.sudo().with_context({}).create(dict(vals, signature=signature, captured_at=now,
                 checked_at=now, actor_id=self.env.uid, previous_id=previous.id if previous else False))
         stale = self.search([('reconciliation_id', '=', journey.id), ('current', '=', True), ('line_id', 'not in', lines.ids)])
@@ -120,6 +127,46 @@ class Exposure(models.Model):
                     'oldest_checked_at': min(selected.mapped('checked_at'), default=False),
                     'domain': [('company_id', '=', company.id), ('currency_id', '=', currency.id), ('current', '=', True)]})
         return totals
+
+    def action_verify_zero(self):
+        self.ensure_one()
+        self.env['gt.transit.engine']._authorize(self.company_id, self)
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.zero.cost.wizard', 'view_mode': 'form',
+            'target': 'new', 'context': {'default_company_id': self.company_id.id, 'default_product_id': self.product_id.id}}
+
+
+class Attestation(models.Model):
+    _name = 'gt.transit.cost.attestation'
+    _description = 'Restricted explicit zero cost declaration'
+    _inherit = 'gt.transit.protected'
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    product_id = fields.Many2one('product.product', required=True, index=True)
+    product_write_at = fields.Datetime(required=True)
+    reason = fields.Text(required=True)
+    actor_id = fields.Many2one('res.users', required=True)
+    captured_at = fields.Datetime(required=True)
+
+
+class ZeroCostWizard(models.TransientModel):
+    _name = 'gt.transit.zero.cost.wizard'
+    _description = 'Manager declaration of meaningful zero product cost'
+    company_id = fields.Many2one('res.company', required=True, default=lambda s: s.env.company)
+    product_id = fields.Many2one('product.product', required=True)
+    reason = fields.Text(required=True)
+
+    def action_confirm(self):
+        self.ensure_one()
+        engine = self.env['gt.transit.engine']
+        engine._authorize(self.company_id, self.product_id)
+        engine._lock(self.company_id)
+        product = self.product_id.with_company(self.company_id)
+        product.invalidate_recordset()
+        if product.standard_price != 0 or len((self.reason or '').strip()) < 10:
+            raise ValidationError('Only a current zero cost can be declared; provide a meaningful justification (at least ten characters).')
+        self.env['gt.transit.cost.attestation'].sudo().with_context({}).create({
+            'company_id': self.company_id.id, 'product_id': product.id, 'product_write_at': product.write_date,
+            'actor_id': self.env.uid, 'reason': self.reason, 'captured_at': fields.Datetime.now()})
+        return {'type': 'ir.actions.act_window_close'}
 
 
 class Journey(models.Model):

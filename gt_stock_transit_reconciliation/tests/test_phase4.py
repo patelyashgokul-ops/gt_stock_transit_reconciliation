@@ -72,8 +72,10 @@ class TestPhase4(TransitCase):
 
     def test_p4_05_cancelled_receipt(self):
         d, r = self.route()
+        j = self.sync(d)
         r._action_cancel()
-        j = self.sync(r)
+        self.request(r)
+        self.sync(d)
         self.assertEqual(j.line_ids.outstanding, 100)
 
     def test_p4_07_irrelevant_excluded(self):
@@ -306,7 +308,8 @@ class TestPhase4(TransitCase):
         j = self.sync(d)
         for kind in ('shortage', 'other'):
             self.env['gt.transit.discrepancy'].with_user(self.manager).create({'reconciliation_id': j.id,
-                'discrepancy_type': kind, 'quantity': 1, 'description': 'Independent report'})
+                'discrepancy_type': kind, 'quantity': 1, 'line_id': j.line_ids.id,
+                'uom_id': self.product.uom_id.id, 'description': 'Independent report'})
         self.assertEqual(self.financial.get_totals(self.a.ids)[0]['known_value'], 500)
 
     def test_p4_70_owner_excluded(self):
@@ -319,12 +322,14 @@ class TestPhase4(TransitCase):
         self.assertEqual(sum(current.mapped('value')), 0)
 
     def test_p4_71_73_financial_security(self):
+        self.user.group_ids |= self.env.ref('base.group_allow_export')
         d, r = self.route()
         j = self.sync(d)
         rows = j.exposure_ids.with_user(self.user)
         for operation in [lambda: rows.read(['unit_cost']), lambda: rows.export_data(['value']),
             lambda: rows.search_count([('value', '>', 0)]), lambda: rows.get_totals(self.a.ids),
-            lambda: j.with_user(self.user).read(['exposure_ids'])]:
+            lambda: j.with_user(self.user).read(['exposure_ids']),
+            lambda: j.with_user(self.user).search_count([('exposure_ids.value', '>', 0)])]:
             with self.assertRaises(AccessError):
                 operation()
 

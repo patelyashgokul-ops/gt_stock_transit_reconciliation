@@ -25,3 +25,5 @@ access_p4_sync_run_item,transit_sync_run_item,gt.transit.sync.run.item,group_man
 access_p4_sync_wizard,transit_sync_wizard,gt.transit.sync.wizard,group_manager,crud,
 access_p4_exposure,transit_exposure,gt.transit.exposure,group_manager,r,
 access_p4_notice,transit_notice,gt.transit.notice,group_manager,r,
+access_cost_attestation_manager,cost attestation,gt.transit.cost.attestation,group_manager,r,
+access_zero_cost_manager,zero cost wizard,gt.transit.zero.cost.wizard,group_manager,crud,
