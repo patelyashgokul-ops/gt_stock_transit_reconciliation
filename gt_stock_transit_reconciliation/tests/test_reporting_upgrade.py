@@ -25,10 +25,16 @@ class TestReportingUpgrade(TransitCase):
 
     def test_reporting_backfill_preserves_original_authorship(self):
         line = self.line()
-        original_uid, original_date = line.write_uid.id, line.write_date
+        # Stored-field recomputation can leave another environment's cached
+        # metadata stale. The migration protects persisted source authorship.
+        self.cr.execute('SELECT write_uid,write_date FROM gt_transit_reconciliation_line WHERE id=%s', [line.id])
+        original_uid, original_date = self.cr.fetchone()
         self.migration('pre')(self.cr, '20.0.4.0.0')
-        self.cr.execute('UPDATE gt_transit_reconciliation_line SET write_uid=1,write_date=%s WHERE id=%s',
-                        [original_date + timedelta(minutes=1), line.id])
+        replacement_uid = self.manager.id if original_uid != self.manager.id else self.outsider.id
+        self.cr.execute('UPDATE gt_transit_reconciliation_line SET write_uid=%s,write_date=%s WHERE id=%s',
+                        [replacement_uid, original_date + timedelta(minutes=1), line.id])
+        self.cr.execute('SELECT write_uid FROM gt_transit_reconciliation_line WHERE id=%s', [line.id])
+        self.assertNotEqual(self.cr.fetchone()[0], original_uid)
         self.migration('post')(self.cr, '20.0.4.0.0')
         line.invalidate_recordset()
         self.assertEqual(line.write_uid.id, original_uid)
