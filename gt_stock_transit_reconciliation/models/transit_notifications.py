@@ -35,8 +35,10 @@ class Notice(models.Model):
         identity = digest([company.id, record._name, record.id, event, episode, recipient.id, period])
         if self.sudo().search_count([('company_id', '=', company.id), ('identity', '=', identity)], limit=1):
             return False
-        activity = record.with_context(mail_activity_quick_update=True, mail_create_nosubscribe=True,
-            mail_notify_force_send=False).activity_schedule('mail.mail_activity_data_todo',
+        # Journey facts intentionally grant managers read-only CRUD. Elevate only the
+        # exact validated parent's native activity creation after recipient/access checks.
+        activity = record.sudo().with_context(mail_activity_quick_update=True, mail_create_nosubscribe=True,
+            mail_notify_force_send=False, mail_activity_automation_skip=False).activity_schedule('mail.mail_activity_data_todo',
                 user_id=recipient.id, summary='Transit: ' + event.replace('_', ' ').title(),
                 note='Review current operational source facts and the recorded transit workflow.',
                 date_deadline=fields.Date.today())

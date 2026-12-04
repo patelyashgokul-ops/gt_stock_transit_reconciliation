@@ -249,7 +249,7 @@ class Automation(models.AbstractModel):
                         ('anchor_move_id', 'in', graph.ids)])
                     before = {j.id: j.source_revision for j in previous}
                     journeys = engine._sync_moves(job.move_id)
-                    for journey in journeys.filtered(lambda j: j.deadline_status == 'no_policy'):
+                    for journey in journeys.filtered(lambda j: j.deadline_status == 'no_policy' and any(l.outstanding > 0 for l in j.line_ids)):
                         if cfg.alert_enabled:
                             period = (fields.Date.today() - fields.Date.to_date(journey.create_date)).days // cfg.reminder_days
                             if not self.env['gt.transit.notice']._notify(journey, 'missing_route_configuration', cfg.reviewer_id, 'missing_policy', period) and not cfg.reviewer_id:
