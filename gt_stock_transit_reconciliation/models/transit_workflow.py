@@ -347,8 +347,8 @@ class Case(models.Model):
             supporting = relevant.filtered(lambda l: l.contribution_type == types[self.resolution_type] and l.move_id in moves)
             if not supporting or (quantity and self.uom_id.compare(quantity, sum(supporting.mapped('normalized_quantity'))) > 0):
                 raise ValidationError('This resolution requires sufficient attributable completed receipt or return evidence.')
-            if self.resolution_type == 'received_later' and self.line_id and self.line_id.outstanding > 0:
-                raise ValidationError('The claimed receipt must resolve the affected outstanding stock; synchronize first.')
+            if self.line_id and self.line_id.outstanding > 0:
+                raise ValidationError('A receipt or return cannot administratively clear units that remain physically outstanding. Continue investigating the residual scope.')
         if self.resolution_type == 'documentation_correction' and not moves:
             raise ValidationError('Documentation correction requires completed correction references.')
         if self.resolution_type == 'documentation_correction':
@@ -360,7 +360,9 @@ class Case(models.Model):
         if self.resolution_type == 'matching_correction':
             link = self.matching_link_id
             link.check_access('read')
-            if not link or link.reconciliation_id != self.reconciliation_id or link.attribution_method != 'manual' or not link.active or not link.review_reference:
+            if (not link or link.reconciliation_id != self.reconciliation_id or
+                (self.line_id and link.line_id != self.line_id) or link.attribution_method != 'manual' or
+                not link.active or not link.review_reference):
                 raise ValidationError('Matching correction requires an active authorized matching review.')
         if self.resolution_type == 'confirmed_damage' and self.discrepancy_type != 'damage':
             raise ValidationError('Confirmed damage requires a damage report.')

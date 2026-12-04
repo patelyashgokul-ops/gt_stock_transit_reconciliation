@@ -502,6 +502,17 @@ class TestPhase3(TransitCase):
         case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
         self.assertEqual(journey.line_ids.dispatch_reversals, 10)
         self.assertEqual(case.status, 'resolved')
+        residual, dispatched, _ = self.route()
+        report = self.case(residual)
+        partial_return = self.completed_move(self.product, self.company_transit, self.wa.lot_stock_id, 4)
+        partial_return.origin_returned_move_id = dispatched
+        residual.action_refresh()
+        report = self.prepare(report, 4, 'returned_to_source')
+        report.write({'stock_move_ids': [(6, 0, partial_return.ids)]})
+        with self.assertRaises(ValidationError):
+            report.action_submit_resolution()
+        self.assertEqual(residual.line_ids.outstanding, 6)
+        self.assertEqual(report.approved_quantity, 0)
 
     def test_p3_matching_review_resolution(self):
         journey, _, _ = self.route()
