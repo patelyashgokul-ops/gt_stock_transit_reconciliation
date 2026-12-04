@@ -602,5 +602,29 @@ class TestPhase3(TransitCase):
         severity.action_apply()
         self.assertEqual(case.severity, 'critical')
 
+    def test_p3_late_partial_receipt_renews_scope_without_double_allocation(self):
+        journey, dispatch, _ = self.route()
+        case = self.prepare(self.case(journey))
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        original = case.current_proposal_id
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 4)
+        receipt.move_orig_ids = dispatch
+        journey.action_refresh()
+        self.assertTrue(case.source_review_required)
+        self.assertEqual(case.quantity, 6)
+        self.assertEqual(case.remaining_quantity, 6)
+        self.assertEqual(case.approved_quantity, 10)
+        case.action_start_investigation()
+        case.write({'resolution_type': 'administrative_acknowledgment', 'proposed_quantity': 0,
+            'proposed_resolution': 'Review revised facts and acknowledge the remaining six outstanding units without allocating units twice.'})
+        case.action_submit_resolution()
+        case.with_user(self.reviewer).action_approve_resolution(proposal_id=case.current_proposal_id.id, revision=case.case_revision)
+        self.assertEqual(original.decision, 'approved')
+        self.assertEqual(case.current_proposal_id.approved_quantity, 0)
+        self.assertEqual(case.approved_quantity, 10)
+        self.assertEqual(journey.line_ids.outstanding, 6)
+        self.assertEqual(case.status, 'resolved')
+
 
 from odoo import fields

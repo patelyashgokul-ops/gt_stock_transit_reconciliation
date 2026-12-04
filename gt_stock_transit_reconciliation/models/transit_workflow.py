@@ -57,6 +57,7 @@ class Case(models.Model):
     resolution_type = fields.Selection(RESOLUTIONS)
     proposed_quantity = fields.Float()
     approved_quantity = fields.Float(readonly=True, help='Historical administrative allocations; never deducted from physical stock.')
+    source_review_required = fields.Boolean(readonly=True, help='Earlier allocations remain historical until the changed source facts are reviewed.')
     remaining_quantity = fields.Float(compute='_compute_quantities')
     actual_outstanding = fields.Float(related='line_id.outstanding', readonly=True)
     product_id = fields.Many2one(related='line_id.product_id')
@@ -78,10 +79,10 @@ class Case(models.Model):
     late_receipt_review = fields.Boolean(readonly=True, index=True)
     _finding_case_unique = models.UniqueIndex('(reconciliation_id, finding_key) WHERE finding_key IS NOT NULL')
 
-    @api.depends('quantity', 'approved_quantity')
+    @api.depends('quantity', 'approved_quantity', 'source_review_required')
     def _compute_quantities(self):
         for case in self:
-            case.remaining_quantity = max(case.quantity - case.approved_quantity, 0)
+            case.remaining_quantity = case.quantity if case.source_review_required else max(case.quantity - case.approved_quantity, 0)
 
     def _authorize(self, manager=False, investigator=False):
         self.ensure_one()
@@ -311,7 +312,10 @@ class Case(models.Model):
         if self.uom_id and not math.isclose(quantity, self.uom_id.round(quantity), abs_tol=1e-9, rel_tol=1e-9):
             raise ValidationError('Proposed quantity must comply with the reference UoM precision.')
         if self.quantity:
-            if not self.line_id or quantity <= 0 or self.uom_id.compare(quantity, self.remaining_quantity) > 0:
+            renewed_review = (quantity == 0 and self.source_review_required and self.approved_quantity > 0 and
+                self.resolution_type in ('administrative_acknowledgment', 'documentation_correction', 'matching_correction',
+                                         'received_later', 'returned_to_source', 'other'))
+            if not self.line_id or (quantity <= 0 and not renewed_review) or self.uom_id.compare(quantity, self.remaining_quantity) > 0:
                 raise ValidationError('Proposed allocation must be positive and within the unresolved affected quantity.')
             if self.product_id.tracking == 'serial' and quantity != int(quantity):
                 raise ValidationError('Serial quantities must be integral.')
@@ -322,8 +326,10 @@ class Case(models.Model):
             others = self.search([('reconciliation_id', '=', self.reconciliation_id.id), ('line_id', '=', self.line_id.id),
                                   ('discrepancy_type', '=' if self.discrepancy_type == 'damage' else '!=', 'damage'),
                                   ('id', '!=', self.id)])
+            original_scope = next((max(row[8], row[9]) for row in (self.original_facts or {}).get('lines', [])
+                                   if row[0] == self.line_id.id), 0)
             if self.uom_id.compare(sum(others.mapped('approved_quantity')) + self.approved_quantity + quantity,
-                                   max(self.original_quantity, self.quantity, self.line_id.outstanding, self.line_id.excess)) > 0:
+                                   max(original_scope, self.original_quantity, self.quantity, self.line_id.outstanding, self.line_id.excess)) > 0:
                 raise ValidationError('Affected units have already been administratively allocated in another case.')
         elif quantity:
             raise ValidationError('Nonquantity findings cannot allocate units.')
@@ -364,6 +370,7 @@ class Case(models.Model):
                        reason.explanation_required, reason.stock_reference_required, sorted(reason.applicable_type_ids.mapped('code'))],
             'resolution': self.resolution_type, 'explanation': self.proposed_resolution, 'root_cause': self.root_cause,
             'proposed_quantity': quantity, 'approved_before': self.approved_quantity,
+            'source_review_required': self.source_review_required,
             'investigation_description': self.description, 'investigation_notes': self.investigation_notes,
             'evidence': [[e.id, e.revision, e.checksum] for e in evidence.sorted('id')],
             'moves': moves.sorted('id').ids, 'matching_link': self.matching_link_id.id,
@@ -422,7 +429,8 @@ class Case(models.Model):
             proposal.sudo().write({'decision': 'approved' if approve else 'rejected', 'reviewed_by': self.env.uid,
                 'reviewed_at': fields.Datetime.now(), 'review_notes': notes, 'approved_quantity': quantity})
             self._set({'reviewer_id': self.env.uid, 'reviewed_at': fields.Datetime.now(), 'review_notes': notes or '',
-                'approved_quantity': self.approved_quantity + quantity})
+                'approved_quantity': self.approved_quantity + quantity,
+                'source_review_required': False if approve else self.source_review_required})
             partial = approve and self.quantity and self.uom_id.compare(self.remaining_quantity, 0) > 0
             self._transition(('pending_approval',), 'resolved' if approve else 'rejected', 'resolution_approved' if approve else 'resolution_rejected', notes)
             if partial:
@@ -569,6 +577,8 @@ class Case(models.Model):
             case._set(vals)
             if changed:
                 case._set({'case_revision': case.case_revision + 1})
+                if case.approved_quantity:
+                    case._set({'source_review_required': True})
                 case._event('source_facts_changed', 'Relevant source facts changed; previous decisions retained.', previous, facts)
                 if case.status == 'pending_approval':
                     case.current_proposal_id.sudo().write({'decision': 'invalidated'})
