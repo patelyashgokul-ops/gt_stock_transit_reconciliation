@@ -1,0 +1,514 @@
+"""Administrative investigation only. No stock or accounting writes exist here."""
+import json
+import math
+
+from odoo import api, fields, models
+from odoo.exceptions import AccessError, UserError, ValidationError
+from .reconciliation_engine import digest
+
+GROUP = 'gt_stock_transit_reconciliation.group_'
+RESOLUTIONS = [(x, x.replace('_', ' ').title()) for x in [
+    'received_later', 'returned_to_source', 'documentation_correction', 'confirmed_damage',
+    'confirmed_loss', 'matching_correction', 'administrative_acknowledgment', 'other']]
+
+
+class Proposal(models.Model):
+    _name = 'gt.transit.proposal'
+    _description = 'Protected submission and independent review'
+    _inherit = 'gt.transit.protected'
+    _check_company_auto = True
+    case_id = fields.Many2one('gt.transit.discrepancy', required=True, check_company=True, ondelete='restrict', index=True)
+    company_id = fields.Many2one(related='case_id.company_id', store=True, index=True)
+    revision = fields.Integer(required=True)
+    snapshot = fields.Json(required=True)
+    source_revision = fields.Char(required=True, index=True)
+    submitted_by = fields.Many2one('res.users', required=True)
+    submitted_at = fields.Datetime(default=fields.Datetime.now, required=True)
+    decision = fields.Selection([(x, x.title()) for x in ['pending', 'approved', 'rejected', 'withdrawn', 'invalidated']], default='pending', required=True)
+    reviewed_by = fields.Many2one('res.users')
+    reviewed_at = fields.Datetime()
+    review_notes = fields.Text()
+    approved_quantity = fields.Float()
+
+
+class Journey(models.Model):
+    _inherit = 'gt.transit.reconciliation'
+    workflow_source_digest = fields.Char(readonly=True)
+
+
+class Case(models.Model):
+    _inherit = 'gt.transit.discrepancy'
+    detection_source = fields.Selection([('manual', 'Manual report'), ('engine', 'Reconciliation finding')], default='manual', readonly=True)
+    finding_key = fields.Char(readonly=True, index=True)
+    finding_id = fields.Many2one('gt.transit.finding', readonly=True, check_company=True, ondelete='restrict')
+    severity = fields.Selection([(x, x.title()) for x in ['low', 'normal', 'high', 'critical']], default='normal', required=True, index=True)
+    original_quantity = fields.Float(readonly=True)
+    source_revision_original = fields.Char(readonly=True)
+    source_revision_current = fields.Char(readonly=True, index=True)
+    material_digest = fields.Char(readonly=True)
+    current_facts = fields.Json(readonly=True)
+    finding_present = fields.Boolean(default=True, readonly=True)
+    case_revision = fields.Integer(default=1, readonly=True)
+    investigation_started_at = fields.Datetime(readonly=True)
+    investigation_due = fields.Date(index=True)
+    root_cause = fields.Text()
+    investigation_notes = fields.Text()
+    resolution_type = fields.Selection(RESOLUTIONS)
+    proposed_quantity = fields.Float()
+    approved_quantity = fields.Float(readonly=True, help='Historical administrative allocations; never deducted from physical stock.')
+    remaining_quantity = fields.Float(compute='_compute_quantities')
+    actual_outstanding = fields.Float(related='line_id.outstanding', readonly=True)
+    product_id = fields.Many2one(related='line_id.product_id')
+    lot_id = fields.Many2one(related='line_id.lot_id')
+    source_warehouse_id = fields.Many2one(related='reconciliation_id.source_warehouse_id', store=True)
+    destination_warehouse_id = fields.Many2one(related='reconciliation_id.destination_warehouse_id', store=True)
+    evidence_ids = fields.One2many('gt.transit.evidence', 'case_id')
+    proposal_ids = fields.One2many('gt.transit.proposal', 'case_id')
+    current_proposal_id = fields.Many2one('gt.transit.proposal', readonly=True, ondelete='restrict')
+    stock_move_ids = fields.Many2many('stock.move', 'gt_transit_case_stock_rel', check_company=True)
+    matching_link_id = fields.Many2one('gt.transit.move.link', check_company=True, ondelete='restrict')
+    review_explanation = fields.Text(help='Required for rejection, reopening, or severity override.')
+    damage_location = fields.Selection([(x, x.replace('_', ' ').title()) for x in ['destination', 'transit', 'uncertain', 'disposed']])
+    discovery_date = fields.Date()
+    damage_overlap = fields.Boolean(readonly=True)
+    late_receipt_review = fields.Boolean(readonly=True, index=True)
+    _finding_case_unique = models.UniqueIndex('(reconciliation_id, finding_key) WHERE finding_key IS NOT NULL')
+
+    @api.depends('quantity', 'approved_quantity')
+    def _compute_quantities(self):
+        for case in self:
+            case.remaining_quantity = max(case.quantity - case.approved_quantity, 0)
+
+    def _authorize(self, manager=False, investigator=False):
+        self.ensure_one()
+        self.check_access('read')
+        if not self.env.user.has_group(GROUP + ('manager' if manager else 'user')) or self.company_id not in self.env.companies:
+            raise AccessError('Authorized reconciliation role and company are required.')
+        if investigator and not self.env.user.has_group(GROUP + 'manager') and (
+                self.responsible_id != self.env.user and not (not self.responsible_id and self.create_uid == self.env.user)):
+            raise AccessError('Only the assigned investigator or a reconciliation manager may change this case.')
+
+    def _lock_workflow(self):
+        self._authorize()
+        engine = self.env['gt.transit.engine']
+        engine._serialize_company(self.company_id)
+        engine._lock_sources(self.reconciliation_id.source_move_ids)
+        self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [self.reconciliation_id.id])
+        self.env.cr.execute('SELECT id FROM gt_transit_discrepancy WHERE id=%s FOR UPDATE', [self.id])
+        self.invalidate_recordset()
+        self.reconciliation_id.invalidate_recordset()
+
+    def _set(self, vals):
+        """Private write, never authorized through caller context."""
+        return super(Case, self.with_context(tracking_disable=True)).write(vals)
+
+    def _event(self, event, explanation='', previous=None, current=None):
+        self._authorize()
+        return self.env['gt.transit.audit'].sudo().with_context({}).create({
+            'reconciliation_id': self.reconciliation_id.id, 'discrepancy_id': self.id,
+            'actor_id': self.env.uid, 'occurred_at': fields.Datetime.now(), 'event_type': event,
+            'source_revision': self.reconciliation_id.source_revision,
+            'previous_value': json.dumps(previous, default=str) if previous is not None else False,
+            'new_value': json.dumps(current, default=str) if current is not None else False,
+            'description': explanation})
+
+    def _check_owner(self, owner):
+        owner.check_access('read')
+        if owner and (not owner.active or self.company_id not in owner.company_ids or not owner.has_group(GROUP + 'user') or
+            not self.with_user(owner).with_context(allowed_company_ids=[self.company_id.id]).has_access('read')):
+            raise ValidationError('Investigator requires active reconciliation and company access.')
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        allowed = {'reconciliation_id', 'line_id', 'discrepancy_type', 'reason_id', 'responsible_id', 'quantity',
+                   'uom_id', 'description', 'damage_location', 'discovery_date', 'investigation_due'}
+        # Strip context defaults, including material system fields and M2M commands.
+        clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')},
+                                  mail_create_nosubscribe=True, mail_create_nolog=True)
+        records = self.browse()
+        for incoming in vals_list:
+            if set(incoming) - allowed:
+                raise AccessError('Case identity and review metadata are system managed.')
+            vals = dict(incoming)
+            journey = self.env['gt.transit.reconciliation'].browse(vals.get('reconciliation_id')).exists()
+            journey.ensure_one()
+            journey.check_access('read')
+            if not self.env.user.has_group(GROUP + 'user') or journey.company_id not in self.env.companies:
+                raise AccessError('Authorized company and reconciliation access required.')
+            # Manual creation serializes with automatic detection and damage reporting.
+            self.env['gt.transit.engine']._serialize_company(journey.company_id)
+            if vals.get('responsible_id') and vals['responsible_id'] != self.env.uid and not self.env.user.has_group(GROUP + 'manager'):
+                raise AccessError('Only managers assign other investigators.')
+            seq = self.env['ir.sequence'].sudo().search([('code', '=', 'gt.transit.case.company'), ('company_id', '=', journey.company_id.id)], limit=1)
+            if not seq:
+                seq = self.env['ir.sequence'].sudo().with_context({}).create({'name': 'Transit cases', 'code': 'gt.transit.case.company',
+                    'company_id': journey.company_id.id, 'prefix': str(journey.company_id.id) + '/CASE/', 'padding': 5})
+            vals.update(name=seq._next(), status='open', reported_at=fields.Datetime.now(),
+                original_quantity=vals.get('quantity', 0), source_revision_original=journey.source_revision,
+                source_revision_current=journey.source_revision)
+            record = super(Case, clean).create(vals)
+            record._check_owner(record.responsible_id)
+            facts = record._material_facts(journey, record.line_id)
+            record._set({'current_facts': facts, 'material_digest': digest([facts, True])})
+            record._event('case_created', 'Manual discrepancy report; physical facts unchanged.')
+            if record.discrepancy_type == 'damage':
+                if not record.line_id or record.quantity <= 0 or not record.damage_location or not record.discovery_date or not (record.description or '').strip():
+                    raise ValidationError('Damage requires an affected line, positive quantity, location, discovery date and description.')
+                if record.line_id.uom_id.compare(record.quantity, max(record.line_id.gross_dispatched, record.line_id.gross_received)) > 0:
+                    raise ValidationError('Damage quantity exceeds the observed source quantity.')
+                overlaps = self.search([('reconciliation_id', '=', journey.id), ('line_id', '=', record.line_id.id),
+                                        ('discrepancy_type', '=', 'damage'), ('id', '!=', record.id)])
+                if overlaps:
+                    (record | overlaps)._set({'damage_overlap': True})
+            if record.responsible_id:
+                record._activity('assigned', record.responsible_id)
+            records |= record
+        return records
+
+    def write(self, vals):
+        allowed = {'description', 'proposed_resolution', 'resolution_evidence', 'reason_id', 'root_cause',
+            'investigation_notes', 'investigation_due', 'resolution_type', 'proposed_quantity', 'stock_move_ids',
+            'matching_link_id', 'review_explanation'}
+        if set(vals) - allowed:
+            raise AccessError('Use the dedicated workflow actions for assignment, identity and review changes.')
+        for case in self.sorted('id'):
+            case._authorize(investigator=True)
+            case._lock_workflow()
+            if case.status in ('pending_approval', 'resolved'):
+                raise UserError('Withdraw or reopen before editing submitted case facts.')
+        result = super().write(vals)
+        for case in self:
+            case._set({'case_revision': case.case_revision + 1})
+        return result
+
+    @api.constrains('line_id', 'reconciliation_id', 'quantity', 'uom_id', 'reason_id')
+    def _validate_identity(self):
+        for case in self:
+            if case.line_id and case.line_id.reconciliation_id != case.reconciliation_id:
+                raise ValidationError('Affected line must belong to this reconciliation.')
+            if not math.isfinite(case.quantity) or case.quantity < 0 or (case.quantity and not case.uom_id):
+                raise ValidationError('Quantity must be finite, nonnegative, and have a reference UoM.')
+            if case.line_id and case.uom_id and case.uom_id != case.line_id.uom_id:
+                raise ValidationError('Use the affected product reference UoM.')
+            if case.reason_id.discrepancy_type and case.reason_id.discrepancy_type != case.discrepancy_type:
+                raise ValidationError('Reason is not applicable to this discrepancy type.')
+
+    def unlink(self):
+        raise AccessError('Investigation history cannot be deleted.')
+
+    def _transition(self, allowed, target, event, explanation=''):
+        if self.status not in allowed:
+            raise UserError('This action is not allowed from the current case state.')
+        old = self.status
+        self._set({'status': target, 'case_revision': self.case_revision + 1})
+        self._event(event, explanation, old, target)
+
+    def action_assign_investigator(self, user_id=None):
+        self._authorize(manager=True)
+        if user_id is None:
+            return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.case.review.wizard', 'view_mode': 'form',
+                    'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'assign'}}
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if self.status in ('pending_approval', 'resolved'):
+                raise UserError('Withdraw or reopen before reassignment.')
+            owner = self.env['res.users'].browse(user_id).exists()
+            owner.ensure_one()
+            self._check_owner(owner)
+            if owner == self.responsible_id:
+                return True
+            old = self.responsible_id.id
+            self._set({'responsible_id': owner.id, 'case_revision': self.case_revision + 1})
+            self._event('investigator_assigned', previous=old, current=owner.id)
+            self._activity('assigned', owner)
+        return True
+
+    def action_start_investigation(self):
+        self._authorize(investigator=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if not self.responsible_id:
+                self._check_owner(self.env.user)
+                self._set({'responsible_id': self.env.uid})
+            self._transition(('open', 'rejected', 'reopened'), 'investigating', 'investigation_started')
+            self._set({'investigation_started_at': fields.Datetime.now()})
+        return True
+
+    def _validate_source_current(self):
+        journey = self.reconciliation_id
+        moves = journey.source_move_ids
+        moves.check_access('read')
+        moves.invalidate_recordset()
+        moves.move_line_ids.invalidate_recordset()
+        if not journey.source_revision or digest(self.env['gt.transit.engine']._snapshot(moves)) != journey.workflow_source_digest:
+            raise UserError('Source movements changed or have not been synchronized. A manager must refresh and renew review.')
+
+    def _snapshot(self):
+        self._validate_source_current()
+        reason = self.reason_id
+        reason.check_access('read')
+        if not reason or not reason.active or not self.responsible_id or not self.resolution_type:
+            raise ValidationError('Active reason, investigator and resolution type are required.')
+        self._check_owner(self.responsible_id)
+        if reason.discrepancy_type and reason.discrepancy_type != self.discrepancy_type:
+            raise ValidationError('Reason does not apply to this discrepancy.')
+        if not (self.proposed_resolution or '').strip() or (reason.explanation_required and not (self.root_cause or '').strip()):
+            raise ValidationError('Explain the proposed resolution and root cause.')
+        evidence = self.evidence_ids.filtered('active')
+        evidence._validate_accessible()
+        if (reason.evidence_required or self.resolution_type in ('confirmed_loss', 'confirmed_damage', 'other')) and not evidence:
+            raise ValidationError('Accessible case evidence is required.')
+        moves = self.stock_move_ids
+        moves.check_access('read')
+        if any(m.company_id != self.company_id or m.state != 'done' for m in moves):
+            raise ValidationError('Supporting stock references must be completed same-company movements.')
+        if reason.stock_reference_required and not moves:
+            raise ValidationError('This reason requires a standard stock reference.')
+        quantity = self.proposed_quantity
+        if not math.isfinite(quantity) or quantity < 0:
+            raise ValidationError('Proposed quantity must be finite and nonnegative.')
+        if self.quantity:
+            if not self.line_id or quantity <= 0 or self.uom_id.compare(quantity, self.remaining_quantity) > 0:
+                raise ValidationError('Proposed allocation must be positive and within the unresolved affected quantity.')
+            if self.product_id.tracking == 'serial' and quantity != int(quantity):
+                raise ValidationError('Serial quantities must be integral.')
+            # Prevent claims against the same identity through multiple manual cases.
+            others = self.search([('reconciliation_id', '=', self.reconciliation_id.id), ('line_id', '=', self.line_id.id),
+                                  ('discrepancy_type', '=', self.discrepancy_type), ('id', '!=', self.id)])
+            if self.uom_id.compare(sum(others.mapped('approved_quantity')) + self.approved_quantity + quantity,
+                                   max(self.original_quantity, self.quantity)) > 0:
+                raise ValidationError('Affected units have already been administratively allocated in another case.')
+        elif quantity:
+            raise ValidationError('Nonquantity findings cannot allocate units.')
+        links = self.reconciliation_id.move_link_ids.filtered('active')
+        relevant = links.filtered(lambda l: not self.line_id or l.line_id == self.line_id)
+        types = {'received_later': 'receipt', 'returned_to_source': 'dispatch_reversal'}
+        if self.resolution_type in types:
+            supporting = relevant.filtered(lambda l: l.contribution_type == types[self.resolution_type] and l.move_id in moves)
+            if not supporting or (quantity and self.uom_id.compare(quantity, sum(supporting.mapped('normalized_quantity'))) > 0):
+                raise ValidationError('This resolution requires sufficient attributable completed receipt or return evidence.')
+            if self.resolution_type == 'received_later' and self.line_id and self.line_id.outstanding > 0:
+                raise ValidationError('The claimed receipt must resolve the affected outstanding stock; synchronize first.')
+        if self.resolution_type == 'documentation_correction' and not moves:
+            raise ValidationError('Documentation correction requires completed correction references.')
+        if self.resolution_type == 'matching_correction':
+            link = self.matching_link_id
+            link.check_access('read')
+            if not link or link.reconciliation_id != self.reconciliation_id or link.attribution_method != 'manual' or not link.active or not link.review_reference:
+                raise ValidationError('Matching correction requires an active authorized matching review.')
+        if self.resolution_type == 'confirmed_damage' and self.discrepancy_type != 'damage':
+            raise ValidationError('Confirmed damage requires a damage report.')
+        if self.damage_overlap and self.resolution_type == 'confirmed_damage':
+            raise ValidationError('Potential overlapping damage reports require source-unit attribution; confirmation is blocked.')
+        return {'case_revision': self.case_revision, 'type': self.discrepancy_type, 'quantity': self.quantity,
+            'product': self.product_id.id, 'lot': self.lot_id.id, 'uom': self.uom_id.id,
+            'reason': [reason.id, reason.code, reason.name, reason.description, reason.evidence_required,
+                       reason.explanation_required, reason.stock_reference_required],
+            'resolution': self.resolution_type, 'explanation': self.proposed_resolution, 'root_cause': self.root_cause,
+            'proposed_quantity': quantity, 'approved_before': self.approved_quantity,
+            'evidence': [[e.id, e.revision, e.checksum] for e in evidence.sorted('id')],
+            'moves': moves.sorted('id').ids, 'matching_link': self.matching_link_id.id,
+            'source_revision': self.reconciliation_id.source_revision,
+            'facts': self._material_facts(self.reconciliation_id, self.line_id),
+            'investigator': self.responsible_id.id}
+
+    def action_submit_resolution(self):
+        self._authorize(investigator=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if self.status != 'investigating':
+                raise UserError('Only an active investigation can be submitted.')
+            snapshot = self._snapshot()
+            proposal = self.env['gt.transit.proposal'].sudo().with_context({}).create({
+                'case_id': self.id, 'revision': self.case_revision, 'snapshot': snapshot,
+                'source_revision': self.reconciliation_id.source_revision, 'submitted_by': self.env.uid,
+                'submitted_at': fields.Datetime.now()})
+            self._set({'current_proposal_id': proposal.id, 'submitted_revision': self.reconciliation_id.source_revision})
+            self._transition(('investigating',), 'pending_approval', 'resolution_submitted', str(proposal.id))
+            # The submitted revision is the material revision before the state-only transition.
+            self._set({'case_revision': proposal.revision})
+            managers = self.env.ref(GROUP + 'manager').user_ids.filtered(lambda u:
+                u.active and u != self.env.user and self.company_id in u.company_ids)
+            for manager in managers:
+                if self.with_user(manager).with_context(allowed_company_ids=[self.company_id.id]).has_access('read'):
+                    self._activity('review', manager, replace=False)
+        return True
+
+    def action_withdraw_resolution(self):
+        self._authorize(investigator=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            self._transition(('pending_approval',), 'investigating', 'submission_withdrawn')
+            self.current_proposal_id.sudo().write({'decision': 'withdrawn'})
+            self._close_activities()
+        return True
+
+    def _review(self, approve, notes):
+        self._authorize(manager=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            proposal = self.current_proposal_id
+            if self.status != 'pending_approval' or not proposal or proposal.decision != 'pending':
+                raise UserError('A current pending proposal is required.')
+            if proposal.submitted_by == self.env.user:
+                raise AccessError('A different authorized manager must review this proposal.')
+            if not approve and not (notes or '').strip():
+                raise ValidationError('A meaningful rejection reason is required.')
+            if proposal.revision != self.case_revision or proposal.snapshot != self._snapshot():
+                raise UserError('The proposal, reason, evidence or source facts changed; withdraw and renew the review.')
+            quantity = proposal.snapshot['proposed_quantity'] if approve else 0
+            proposal.sudo().write({'decision': 'approved' if approve else 'rejected', 'reviewed_by': self.env.uid,
+                'reviewed_at': fields.Datetime.now(), 'review_notes': notes, 'approved_quantity': quantity})
+            self._set({'reviewer_id': self.env.uid, 'reviewed_at': fields.Datetime.now(), 'review_notes': notes or '',
+                'approved_quantity': self.approved_quantity + quantity})
+            partial = approve and self.quantity and self.uom_id.compare(self.remaining_quantity, 0) > 0
+            self._transition(('pending_approval',), 'resolved' if approve else 'rejected', 'resolution_approved' if approve else 'resolution_rejected', notes)
+            if partial:
+                self._transition(('resolved',), 'reopened', 'partial_resolution', 'Approved portion retained; residual scope remains open.')
+            self._close_activities()
+            if self.responsible_id:
+                self._activity('approved' if approve else 'rejected', self.responsible_id)
+        return True
+
+    def action_approve_resolution(self):
+        return self._review(True, self.review_explanation or '')
+
+    def action_reject_resolution(self):
+        self._authorize(manager=True)
+        return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.case.review.wizard', 'view_mode': 'form',
+                'target': 'new', 'context': {'default_case_id': self.id, 'default_operation': 'reject'}}
+
+    def action_reopen_case(self):
+        self._authorize(manager=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if not (self.review_explanation or '').strip():
+                raise ValidationError('Provide a reason for reopening.')
+            self._transition(('resolved',), 'reopened', 'case_reopened', self.review_explanation)
+            if self.responsible_id:
+                self._activity('reopened', self.responsible_id)
+        return True
+
+    def action_override_severity(self, severity, reason):
+        self._authorize(manager=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if severity not in ('low', 'normal', 'high', 'critical') or not (reason or '').strip():
+                raise ValidationError('Valid severity and explanation are required.')
+            if severity != self.severity:
+                old = self.severity
+                self._set({'severity': severity})
+                self._event('severity_override', reason, old, severity)
+        return True
+
+    def _close_activities(self):
+        self.activity_ids.filtered(lambda a: a.summary and a.summary.startswith('Transit:')).with_context(mail_activity_quick_update=True).unlink()
+
+    def _activity(self, event, recipient, replace=True):
+        self._check_owner(recipient)
+        summary = 'Transit: ' + event.replace('_', ' ').title()
+        if replace:
+            self._close_activities()
+        if not self.activity_ids.filtered(lambda a: a.user_id == recipient and a.summary == summary):
+            # Suppress activity emails; authorized in-app activities and bus remain.
+            self.with_context(mail_activity_quick_update=True, mail_create_nosubscribe=True,
+                mail_activity_automation_skip=False).activity_schedule('mail.mail_activity_data_todo',
+                date_deadline=self.investigation_due or fields.Date.today(), summary=summary, user_id=recipient.id)
+
+    @api.model
+    def _material_facts(self, journey, line=None):
+        lines = line or journey.line_ids
+        relevant = journey.move_link_ids.filtered(lambda l: not line or l.line_id == line)
+        return {'lines': [[l.id, l.product_id.id, l.lot_id.id, l.owner_id.id, l.gross_dispatched, l.gross_received,
+                          l.dispatch_reversals, l.receipt_reversals, l.outstanding, l.excess, l.ambiguous] for l in lines.sorted('id')],
+                'links': [[l.id, l.move_id.id, l.move_line_id.id, l.normalized_quantity, l.contribution_type,
+                           str(l.movement_at), l.active, l.review_reference] for l in relevant.sorted('id')]}
+
+    @api.model
+    def _consume_findings(self, journey):
+        """After engine persistence, under its locks. Never calls synchronization."""
+        self.env['gt.transit.engine']._authorize(journey.company_id, journey)
+        source_digest = digest(self.env['gt.transit.engine']._snapshot(journey.source_move_ids))
+        if journey.workflow_source_digest != source_digest:
+            journey.sudo().write({'workflow_source_digest': source_digest})
+        cases = self.search([('reconciliation_id', '=', journey.id)])
+        qualifying = journey.finding_ids.filtered(lambda f: f.active and f.severity in ('difference', 'uncertain'))
+        detected = {f.key: f for f in qualifying}
+        if journey.deadline_status in ('overdue', 'possibly_overdue'):
+            detected['overdue:journey'] = None
+        policy = journey._select_policy()
+        automatic = len(policy) == 1 and policy.auto_create_cases
+        for key, finding in detected.items():
+            existing = cases.filtered(lambda c: c.finding_key == key)
+            if existing or not automatic:
+                continue
+            code = finding.code if finding else 'overdue_transit'
+            kind = {'cancelled_receipt_shortage': 'shortage', 'missing_linkage': 'missing_movement_linkage',
+                    'ambiguous_receipt': 'ambiguous_movement_attribution', 'duplicate_serial': 'inconsistent_source_quantity',
+                    'missing_tracking': 'inconsistent_source_quantity'}.get(code, code)
+            valid_types = dict(self._fields['discrepancy_type'].selection)
+            if kind not in valid_types:
+                kind = 'ambiguous_movement_attribution' if finding and finding.severity == 'uncertain' else 'other'
+            line = journey.line_ids.filtered(lambda l: str((l.product_id.id, l.lot_id.id, l.owner_id.id)) in key)
+            if len(line) != 1:
+                line = self.env['gt.transit.reconciliation.line']
+            quantity = (line.excess if kind.startswith(('excess', 'unexpected')) else line.outstanding) if line else 0
+            case = self.create({'reconciliation_id': journey.id, 'discrepancy_type': kind,
+                'line_id': line.id, 'quantity': quantity, 'uom_id': line.uom_id.id,
+                'responsible_id': policy.responsible_id.id,
+                'description': finding.detail if finding else 'Transit deadline requires investigation; possible delay remains uncertain.'})
+            case._set({'detection_source': 'engine', 'finding_key': key, 'finding_id': finding.id if finding else False,
+                'severity': 'critical' if kind in ('inconsistent_source_quantity', 'invalid_reversal', 'ambiguous_movement_attribution') else
+                            'normal' if kind == 'overdue_transit' else 'high'})
+            case._event('finding_associated', key)
+            cases |= case
+        for case in cases:
+            facts = self._material_facts(journey, case.line_id)
+            present = case.finding_key in detected if case.detection_source == 'engine' else True
+            material = digest([facts, present])
+            if material == case.material_digest:
+                continue
+            previous = case.current_facts
+            changed = bool(case.material_digest)
+            vals = {'material_digest': material, 'current_facts': facts, 'finding_present': present,
+                    'source_revision_current': journey.source_revision}
+            if case.line_id and case.discrepancy_type != 'damage':
+                vals['quantity'] = case.line_id.excess if case.discrepancy_type.startswith(('excess', 'unexpected')) else case.line_id.outstanding
+            case._set(vals)
+            if changed:
+                case._set({'case_revision': case.case_revision + 1})
+                case._event('source_facts_changed', 'Relevant source facts changed; previous decisions retained.', previous, facts)
+                if case.status == 'pending_approval':
+                    case.current_proposal_id.sudo().write({'decision': 'invalidated'})
+                    case._transition(('pending_approval',), 'investigating', 'approval_invalidated')
+                    case._close_activities()
+                elif case.status == 'resolved':
+                    case._transition(('resolved',), 'reopened', 'case_reopened', 'Material stock facts changed after approval.')
+                    old_received = sum(row[5] for row in (previous or {}).get('lines', []))
+                    new_received = sum(row[5] for row in facts['lines'])
+                    if new_received > old_received:
+                        case._set({'late_receipt_review': True})
+                        case._event('late_receipt_detected', 'Completed receipt references retained in current facts.', previous, facts)
+                    if case.responsible_id:
+                        case._activity('reopened', case.responsible_id)
+        # Independent administrative state; never writes physical status or quantities.
+        status = 'open' if cases.filtered(lambda c: c.status != 'resolved') else 'closed' if cases else 'none'
+        if journey.investigation_status != status:
+            journey.sudo().write({'investigation_status': status})
+
+
+class ReviewWizard(models.TransientModel):
+    _name = 'gt.transit.case.review.wizard'
+    _description = 'Case assignment or reasoned rejection'
+    case_id = fields.Many2one('gt.transit.discrepancy', required=True)
+    operation = fields.Selection([('assign', 'Assign'), ('reject', 'Reject')], required=True)
+    responsible_id = fields.Many2one('res.users')
+    explanation = fields.Text()
+
+    def action_apply(self):
+        self.ensure_one()
+        if self.operation == 'assign':
+            self.case_id.action_assign_investigator(self.responsible_id.id)
+        else:
+            self.case_id._review(False, self.explanation)
+        return {'type': 'ir.actions.act_window_close'}

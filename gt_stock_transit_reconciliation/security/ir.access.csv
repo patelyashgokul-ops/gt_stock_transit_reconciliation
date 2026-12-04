@@ -10,3 +10,8 @@ access_route_policy_manager,route_policy,gt.transit.route.policy,group_manager,c
 access_audit_user,audit,gt.transit.audit,group_user,r,
 access_finding_user,finding,gt.transit.finding,group_user,r,
 access_match_manager,match_wizard,gt.transit.match.wizard,group_manager,crud,
+access_evidence_user,evidence,gt.transit.evidence,group_user,cru,
+access_proposal_user,proposal,gt.transit.proposal,group_user,r,
+access_policy_snapshot_user,policy_snapshot,gt.transit.policy.snapshot,group_user,r,
+access_deadline_wizard_manager,deadline_wizard,gt.transit.deadline.wizard,group_manager,crud,
+access_case_review_wizard_manager,case_review_wizard,gt.transit.case.review.wizard,group_manager,crud,

@@ -21,4 +21,4 @@
           'views/transit_reason_views.xml',
           'views/transit_route_policy_views.xml',
           'views/transit_menu.xml',
-          'views/transit_engine_views.xml']}
+          'views/transit_engine_views.xml', 'views/transit_phase3_views.xml']}
