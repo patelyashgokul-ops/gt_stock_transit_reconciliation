@@ -96,9 +96,11 @@ class MatchWizard(models.TransientModel):
                 raise ValidationError('Allocation must be positive and within unallocated actual capacity.')
             if links.filtered(lambda l: l.reconciliation_id == journey):
                 raise ValidationError('This source is already allocated to this journey.')
-            if ml.product_id.tracking == 'serial' and ml.product_id.uom_id.compare(self.quantity, 1):
-                raise ValidationError('A serial allocation must represent exactly one actual serial.')
-        graph = engine._graph(journey.anchor_move_id | journey.move_link_ids.move_id | ml.move_id, journey.company_id)
+            if ml.product_id.tracking == 'serial':
+                same_serial = ml.move_id.move_line_ids.filtered(lambda l: l.product_id == ml.product_id and l.lot_id == ml.lot_id and l.owner_id == ml.owner_id)
+                if ml.product_id.uom_id.compare(self.quantity, 1) or ml.product_id.uom_id.compare(capacity, 1) or ml.product_id.uom_id.compare(sum(engine._quantity(l) for l in same_serial), 1):
+                    raise ValidationError('A serial allocation requires exactly one valid actual serial contribution.')
+        graph = engine._graph(journey.anchor_move_id | journey.source_move_ids | journey.move_link_ids.move_id | ml.move_id, journey.company_id)
         facts = [journey.id, journey.source_revision, engine._snapshot(graph), self.quantity,
             self.justification, revoke.id, [(l.id, l.normalized_quantity) for l in links.sorted('id')]]
         return digest(facts), kind, capacity, allocated
@@ -108,7 +110,7 @@ class MatchWizard(models.TransientModel):
         journey = self.reconciliation_id
         engine = self.env['gt.transit.engine']
         engine._authorize(journey.company_id, journey)
-        engine._sync_moves(journey.anchor_move_id | journey.move_link_ids.move_id, journey)
+        engine._sync_moves(journey.anchor_move_id | journey.source_move_ids | journey.move_link_ids.move_id, journey)
         revision, kind, capacity, allocated = self._facts()
         line = self.reconciliation_id.line_ids.filtered(lambda l: l.product_id == self.product_id and l.lot_id == self.lot_id and l.owner_id == self.owner_id)
         change = -self.revoke_link_id.normalized_quantity if self.revoke_link_id else self.quantity
@@ -127,7 +129,7 @@ class MatchWizard(models.TransientModel):
         engine._authorize(journey.company_id, journey)
         with self.env.cr.savepoint():
             engine._lock(journey.company_id)
-            graph = engine._graph(journey.anchor_move_id | journey.move_link_ids.move_id | self.move_line_id.move_id, journey.company_id)
+            graph = engine._graph(journey.anchor_move_id | journey.source_move_ids | journey.move_link_ids.move_id | self.move_line_id.move_id, journey.company_id)
             engine._lock_sources(graph)
             self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [journey.id])
             revision, kind, capacity, allocated = self._facts()
@@ -155,5 +157,5 @@ class MatchWizard(models.TransientModel):
                     'source_location_id': ml.location_id.id, 'destination_location_id': ml.location_dest_id.id})
                 event_type = 'manual_allocation_confirmed'
             self.env['gt.transit.audit']._record_event(journey, event_type, self.justification)
-            engine._sync_moves(journey.anchor_move_id | journey.move_link_ids.move_id, journey)
+            engine._sync_moves(journey.anchor_move_id | journey.source_move_ids | journey.move_link_ids.move_id, journey)
         return {'type': 'ir.actions.act_window_close'}

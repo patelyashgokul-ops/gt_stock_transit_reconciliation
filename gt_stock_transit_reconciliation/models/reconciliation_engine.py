@@ -310,6 +310,9 @@ class Engine(models.AbstractModel):
                 if document.route_policy_id != policy:
                     document.sudo().write({'route_policy_id': policy.id})
                 self.env.cr.execute('SELECT id FROM gt_transit_reconciliation WHERE id=%s FOR UPDATE', [document.id])
+                if document.source_move_ids - moves:
+                    moves = self._graph(moves | document.source_move_ids, company)
+                    self._lock_sources(moves)
                 self._calculate(document, moves, own, graph_anchors)
                 documents |= document
             return documents
@@ -358,9 +361,12 @@ class Engine(models.AbstractModel):
                     if reviewed and (not roots or own_anchors.intersection(roots)):
                         # Explicit review can resolve a pooled source only once
                         # all its quantities have documented manual attribution.
-                        fully_allocated = all(ml.product_id.uom_id.compare(
-                            manual_capacity[ml.id],
-                            self._quantity(ml)) == 0 for ml in m.move_line_ids)
+                        try:
+                            fully_allocated = all(ml.product_id.uom_id.compare(
+                                manual_capacity[ml.id], self._quantity(ml)) == 0 for ml in m.move_line_ids)
+                        except ValidationError:
+                            fully_allocated = False
+                            finding('invalid_uom_or_quantity', m.id, 'uncertain', 'Reviewed source UoM or quantity has become invalid.')
                         if fully_allocated:
                             continue
                     finding('ambiguous_attribution' if roots else 'missing_linkage', m.id, 'uncertain',
@@ -382,6 +388,12 @@ class Engine(models.AbstractModel):
                 continue
             total = 0
             for ml in m.move_line_ids:
+                if ml.company_id != journey.company_id or ml.product_id != m.product_id or (ml.lot_id and (ml.lot_id.product_id != ml.product_id or ml.lot_id.company_id not in (journey.company_id, self.env['res.company']))):
+                    finding('inconsistent_source', ml.id, 'uncertain', 'Completed move-line company, product or lot identity is inconsistent with its parent movement.')
+                    continue
+                if ml.owner_id.company_id and ml.owner_id.company_id != journey.company_id:
+                    finding('owner_mismatch', ml.id, 'uncertain', 'Completed source owner belongs to another company.')
+                    continue
                 try:
                     qty = self._quantity(ml)
                 except ValidationError as error:
@@ -400,7 +412,11 @@ class Engine(models.AbstractModel):
                     if kind.endswith('_reversal'):
                         original = m.origin_returned_move_id
                         original_lines = original.move_line_ids.filtered(lambda l: l.product_id == ml.product_id and l.lot_id == ml.lot_id and l.owner_id == ml.owner_id)
-                        original_capacity = sum(self._quantity(l) for l in original_lines)
+                        try:
+                            original_capacity = sum(self._quantity(l) for l in original_lines)
+                        except ValidationError:
+                            finding('invalid_reversal', ml.id, 'uncertain', 'Original reversible quantity cannot be safely normalized.')
+                            continue
                         reversed_qty = sum(c[2] for c in contributions if c[1] == kind and c[0].move_id.origin_returned_move_id == original and c[0].lot_id == ml.lot_id and c[0].owner_id == ml.owner_id)
                         if ml.product_id.uom_id.compare(reversed_qty + qty, original_capacity) > 0:
                             finding('invalid_reversal', ml.id, 'difference', 'Return exceeds the proven original product, tracking and owner capacity.')
@@ -420,8 +436,13 @@ class Engine(models.AbstractModel):
                 finding('manual_conflict', link.id, 'uncertain', 'Manual evidence retained; automatic source attribution differs.')
             if link.move_id.state != 'done' or identity_changed:
                 continue
+            try:
+                capacity = self._quantity(link.move_line_id)
+            except ValidationError:
+                finding('manual_conflict', link.id, 'uncertain', 'Reviewed source quantity or UoM is no longer valid; historical decision is retained.')
+                continue
             contributions.append((link.move_line_id, link.contribution_type, link.normalized_quantity, 'manual', link))
-            if link.product_id.uom_id.compare(manual_capacity[link.move_line_id.id], self._quantity(link.move_line_id)) < 0:
+            if link.product_id.uom_id.compare(manual_capacity[link.move_line_id.id], capacity) < 0:
                 finding('unallocated_quantity', link.move_line_id.id, 'uncertain', 'Part of this actual source contribution remains unallocated for manager review.')
         # Other journeys' allocations must never be reused.
         all_links = self.env['gt.transit.move.link'].sudo().search([('move_line_id', 'in', [c[0].id for c in contributions]), ('reconciliation_id', '!=', journey.id)])
@@ -537,7 +558,7 @@ class Engine(models.AbstractModel):
         if dispatches and not actual_boundaries:
             status = 'cancelled_before_dispatch' if all(m.state == 'cancel' for m in dispatches) else 'pending_dispatch'
         for line in journey.line_ids:
-            line.sudo().write({'ambiguous': uncertain or line.net_dispatched < 0 or line.net_received < 0,
+            line.sudo().write({'ambiguous': uncertain or line.uom_id.compare(line.net_dispatched, 0) < 0 or line.uom_id.compare(line.net_received, 0) < 0,
                 'matching_status': 'unmatched' if uncertain else 'difference' if line.uom_id.compare(line.net_dispatched, line.net_received) or difference else 'matched'})
         findings = self.env['gt.transit.finding'].sudo().with_context(active_test=False).search([('reconciliation_id', '=', journey.id)])
         by_key = {f.key: f for f in findings}
@@ -572,7 +593,7 @@ class Reconciliation(models.Model):
         engine._authorize(self.company_id, self)
         if not self.anchor_move_id:
             raise UserError('Legacy journey requires a verified immutable movement anchor.')
-        engine._sync_moves(self.anchor_move_id | self.move_link_ids.move_id, self)
+        engine._sync_moves(self.anchor_move_id | self.source_move_ids | self.move_link_ids.move_id, self)
         return True
 
     def action_manual_match(self):

@@ -42,7 +42,7 @@ class Line(models.Model):
         for r in self:
             if r.uom_id != r.product_id.uom_id or (r.lot_id and r.lot_id.product_id != r.product_id):
                 raise ValidationError('Use product reference UoM and matching lot identity.')
-            if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals) < 0 or (not r.invalid_source and min(r.net_dispatched,r.net_received) < 0):
+            if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals) < 0 or (not r.invalid_source and (r.uom_id.compare(r.net_dispatched,0) < 0 or r.uom_id.compare(r.net_received,0) < 0)):
                 raise ValidationError('Inconsistent source quantities require review.')
 
             if r.matching_status == 'matched' and (r.ambiguous or (bool(r.product_id.tracking) and not r.lot_id) or r.product_id.uom_id.compare(r.net_dispatched,r.net_received)):

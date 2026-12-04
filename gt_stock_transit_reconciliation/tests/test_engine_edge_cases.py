@@ -158,6 +158,21 @@ class TestEngineEdgeCases(TransitCase):
         self.assertEqual(journey.line_ids.outstanding,4)
         self.assertEqual(set(journey.finding_ids.mapped('severity')),{'pending'})
 
+    def test_manual_matching_rejects_invalid_actual_serial_capacity(self):
+        lot = self.env['stock.lot'].create({'name':'INVALID-MANUAL-SERIAL','product_id':self.serial_product.id,'company_id':self.a.id})
+        dispatch, receipt = self.pair(1,1,self.serial_product,lot)
+        receipt.move_orig_ids = False
+        self.env['gt.transit.route.policy'].create({'name':'Serial evidence route','company_id':self.a.id,
+            'source_warehouse_id':self.wa.id,'destination_warehouse_id':self.w2.id,
+            'transit_location_id':self.company_transit.id,'duration_hours':4})
+        journey = self.sync(dispatch)
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE stock_move_line SET quantity=2 WHERE move_id=%s',[receipt.id])
+        self.env.cr.execute('UPDATE stock_move SET quantity=2 WHERE id=%s',[receipt.id])
+        self.env.invalidate_all(flush=False)
+        with self.assertRaises(ValidationError):
+            self.wizard(journey,receipt,1).action_preview()
+
     def test_orphan_receipt_preserves_anchor_when_dispatch_is_linked(self):
         receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
         journey = self.sync(receipt)
