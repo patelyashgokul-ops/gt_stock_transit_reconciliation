@@ -278,7 +278,8 @@ class Case(models.Model):
                 raise ValidationError('This discrepancy type has a fixed investigation scope.')
             if vals.get('quantity') and scope != 'review' and not vals.get('line_id'):
                 raise ValidationError('Quantity investigations require an affected product line.')
-            vals.update(scope_kind=scope, scope_initialized=True, manual_scope_quantity=vals.get('quantity', 0))
+            vals.update(scope_kind=scope, scope_initialized=True, manual_scope_quantity=vals.get('quantity', 0),
+                allocation_pool='stock' if scope == 'source' else 'condition:' + kind if scope == 'condition' else 'review')
             journey = self.env['gt.transit.reconciliation'].browse(vals.get('reconciliation_id')).exists()
             journey.ensure_one()
             journey.check_access('read')

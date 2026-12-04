@@ -684,6 +684,8 @@ class TestPhase3(TransitCase):
         cases = self.env['gt.transit.discrepancy'].with_user(self.manager).create([vals, vals])
         self.assertTrue(all(cases.mapped('damage_overlap')))
         report = cases[1].with_user(self.user)
+        self.assertEqual(report.allocation_pool, 'condition:damage')
+        self.assertTrue(report.scope_initialized)
         report.action_start_investigation()
         report.action_revise_reported_scope(0, 'Duplicate carrier report; the first report covers this carton.', report.case_revision)
         self.assertEqual(report.original_quantity, 2)
