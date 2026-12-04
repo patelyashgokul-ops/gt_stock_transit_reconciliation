@@ -67,11 +67,16 @@ class Engine(models.AbstractModel):
             DO UPDATE SET epoch=gt_transit_engine_lock.epoch+1''', [company.id])
 
     def _warehouse(self, location, company):
-        if location.usage != 'internal' or location.company_id not in (company, self.env['res.company']):
-            return self.env['stock.warehouse']
-        # Do not use location.warehouse_id: that picks just one nested ancestor.
-        ancestors = [int(x) for x in (location.parent_path or '').split('/') if x]
-        return self.env['stock.warehouse'].search([('company_id', '=', company.id), ('view_location_id', 'in', ancestors)])
+        return self._warehouse_map(location, company).get(location.id, self.env['stock.warehouse'])
+
+    def _warehouse_map(self, locations, company):
+        # One ownership search per batch, including every possible ancestor.
+        empty = self.env['stock.warehouse']
+        paths = {loc.id: {int(x) for x in (loc.parent_path or '').split('/') if x}
+            for loc in locations if loc.usage == 'internal' and loc.company_id in (company, self.env['res.company'])}
+        ancestors = set().union(*paths.values()) if paths else set()
+        warehouses = empty.search([('company_id', '=', company.id), ('view_location_id', 'in', sorted(ancestors))]) if ancestors else empty
+        return {loc.id: warehouses.filtered(lambda w: w.view_location_id.id in paths.get(loc.id, set())) for loc in locations}
 
     def _warehouse_signature(self, moves, company):
         locations = moves.location_id | moves.location_dest_id | moves.move_line_ids.location_id | moves.move_line_ids.location_dest_id
@@ -207,11 +212,12 @@ class Engine(models.AbstractModel):
 
     def _route(self, dispatch, moves):
         company = dispatch.company_id
-        source = self._warehouse(dispatch.location_id, company)
+        ownership = self._warehouse_map(dispatch.location_id | moves.location_dest_id, company)
+        source = ownership[dispatch.location_id.id]
         transit = dispatch.location_dest_id
         destinations = self.env['stock.warehouse']
         for m in moves.filtered(lambda m: self._boundary(m) == 'receipt' and not m.origin_returned_move_id and m.location_id == transit):
-            destinations |= self._warehouse(m.location_dest_id, company)
+            destinations |= ownership[m.location_dest_id.id]
         if transit.company_id not in (company, self.env['res.company']):
             raise AccessError('Transit location belongs to another company.')
         if not destinations:
@@ -321,6 +327,7 @@ class Engine(models.AbstractModel):
         contributions = []
         transit = journey.transit_location_id
         expected = {'dispatch': journey.source_warehouse_id, 'receipt': journey.destination_warehouse_id}
+        ownership = self._warehouse_map(moves.location_id | moves.location_dest_id | moves.move_line_ids.location_id | moves.move_line_ids.location_dest_id, journey.company_id)
         accepted = {}
         receipt_roots = {}
         existing_allocations = self.env['gt.transit.move.link'].sudo().search([('move_id', 'in', moves.ids)])
@@ -340,7 +347,7 @@ class Engine(models.AbstractModel):
                 if kind == 'dispatch' and m in dispatches:
                     finding('ambiguous_attribution', m.id, 'uncertain', 'The anchored shipment crosses multiple transit boundaries; additional stock remains unallocated.')
                 continue
-            wh = self._warehouse(location, journey.company_id)
+            wh = ownership[location.id]
             if len(wh) != 1:
                 finding('ambiguous_ownership', m.id, 'uncertain', 'Warehouse ownership is missing or shared.')
                 continue
@@ -405,7 +412,7 @@ class Engine(models.AbstractModel):
                     internal = ml.location_id if kind in ('dispatch', 'receipt_reversal') else ml.location_dest_id
                     tloc = ml.location_dest_id if kind in ('dispatch', 'receipt_reversal') else ml.location_id
                     required = journey.source_warehouse_id if kind in ('dispatch', 'dispatch_reversal') else journey.destination_warehouse_id
-                    if tloc != transit or self._warehouse(internal, journey.company_id) != required:
+                    if tloc != transit or ownership[internal.id] != required:
                         finding('inconsistent_source', ml.id, 'uncertain', 'Move line crosses a different boundary from its move.')
                         continue
                 if qty and not ml.product_id.uom_id.is_zero(qty):
