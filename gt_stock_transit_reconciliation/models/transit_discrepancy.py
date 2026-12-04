@@ -49,3 +49,13 @@ class Case(models.Model):
 
     def unlink(self):
         raise AccessError('Investigation history cannot be deleted.')
+
+    @api.constrains('quantity','uom_id','line_id','reason_id','discrepancy_type')
+    def _validate_case_identity(self):
+        for r in self:
+            if r.quantity < 0 or (r.quantity and not r.uom_id):
+                raise ValidationError('Reported quantity requires a UoM and cannot be negative.')
+            if r.line_id and r.uom_id and r.uom_id != r.line_id.uom_id:
+                raise ValidationError('Case quantity must use the affected line reference UoM.')
+            if r.reason_id.discrepancy_type and r.reason_id.discrepancy_type != r.discrepancy_type:
+                raise ValidationError('Reason does not apply to this discrepancy type.')

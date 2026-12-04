@@ -26,3 +26,9 @@ class Audit(models.Model):
         if not self.env.user.has_group('gt_stock_transit_reconciliation.group_manager') or journey.company_id not in self.env.companies:
             raise AccessError('Authorized manager and company scope required.')
         return self.sudo().create({'reconciliation_id': journey.id, 'actor_id': self.env.uid, 'event_type': event_type, 'description': description})
+
+    @api.constrains('discrepancy_id','reconciliation_id')
+    def _validate_parent(self):
+        for r in self:
+            if r.discrepancy_id and r.discrepancy_id.reconciliation_id != r.reconciliation_id:
+                raise ValidationError('Audit case must belong to the event journey.')

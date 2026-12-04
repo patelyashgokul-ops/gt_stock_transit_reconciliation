@@ -32,5 +32,5 @@ class Link(models.Model):
             self.env.cr.execute('SELECT id FROM stock_move_line WHERE id = %s FOR UPDATE', [ml.id])
             others = self.search([('move_line_id','=',ml.id),('id','!=',r.id)])
             capacity = ml.uom_id._compute_quantity(ml.quantity, r.product_id.uom_id, round=False)
-            if r.normalized_quantity <= 0 or sum(others.mapped('normalized_quantity')) + r.normalized_quantity > capacity + 1e-8:
+            if r.normalized_quantity <= 0 or r.product_id.uom_id.compare(sum(others.mapped('normalized_quantity')) + r.normalized_quantity, capacity) > 0:
                 raise ValidationError('Source quantity cannot be allocated more than once.')

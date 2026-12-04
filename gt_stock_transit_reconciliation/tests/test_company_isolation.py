@@ -10,3 +10,9 @@ class TestCompanyIsolation(TransitCase):
         for user in [self.user,self.manager]:
             with self.assertRaises(AccessError):
                 journey.with_user(user).read(['name'])
+
+        line=self.env['gt.transit.reconciliation.line'].sudo().create({'reconciliation_id':journey.id,'product_id':self.product.id,'uom_id':self.product.uom_id.id})
+        case=self.env['gt.transit.discrepancy'].create({'reconciliation_id':journey.id,'discrepancy_type':'other'})
+        for record in [line,case]:
+            with self.assertRaises(AccessError):
+                record.with_user(self.user).read(['company_id'])

@@ -35,10 +35,13 @@ class Line(models.Model):
             r.outstanding = max(r.net_dispatched-r.net_received, 0)
             r.excess = max(r.net_received-r.net_dispatched, 0)
 
-    @api.constrains('product_id','lot_id','uom_id','gross_dispatched','gross_received','dispatch_reversals','receipt_reversals')
+    @api.constrains('product_id','lot_id','uom_id','gross_dispatched','gross_received','dispatch_reversals','receipt_reversals','matching_status','ambiguous')
     def _validate_identity(self):
         for r in self:
             if r.uom_id != r.product_id.uom_id or (r.lot_id and r.lot_id.product_id != r.product_id):
                 raise ValidationError('Use product reference UoM and matching lot identity.')
             if min(r.gross_dispatched,r.gross_received,r.dispatch_reversals,r.receipt_reversals,r.net_dispatched,r.net_received) < 0:
                 raise ValidationError('Inconsistent source quantities require review.')
+
+            if r.matching_status == 'matched' and (r.ambiguous or (r.product_id.tracking != 'none' and not r.lot_id) or r.product_id.uom_id.compare(r.net_dispatched,r.net_received)):
+                raise ValidationError('Uncertain or physically different quantities cannot be matched.')

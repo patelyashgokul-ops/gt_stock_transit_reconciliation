@@ -21,3 +21,36 @@ class TestSecurity(TransitCase):
         for vals in [{'status':'resolved'},{'reviewer_id':self.user.id},{'review_notes':'approved'}]:
             with self.assertRaises(AccessError):
                 case.write(vals)
+
+    def test_audit_append_only(self):
+        event=self.env['gt.transit.audit'].with_user(self.manager)._record_event(self.journey.with_user(self.manager),'test','Actor preserved')
+        self.assertEqual(event.actor_id,self.manager)
+        for user in [self.user,self.manager]:
+            with self.assertRaises(AccessError):
+                event.with_user(user).write({'description':'forged'})
+            with self.assertRaises(AccessError):
+                event.with_user(user).unlink()
+
+    def test_attachments_and_chatter(self):
+        attachment=self.env['ir.attachment'].sudo().create({'name':'private.txt','raw':b'hello','res_model':self.journey._name,'res_id':self.journey.id})
+        with self.assertRaises(AccessError):
+            attachment.with_user(self.outsider).read(['raw'])
+        with self.assertRaises(AccessError):
+            self.journey.with_user(self.outsider).message_post(body='Unauthorized')
+
+    def test_user_cannot_create_source_models(self):
+        for name in ['reconciliation','reconciliation.line','move.link']:
+            for user in [self.user,self.manager]:
+                with self.assertRaises(AccessError):
+                    self.env['gt.transit.'+name].with_user(user).with_context(internal=True,skip_security=True).create({})
+
+    def test_restricted_activity(self):
+        activity=self.env['mail.activity'].sudo().create({'res_model_id':self.env['ir.model']._get_id(self.journey._name),'res_id':self.journey.id,'activity_type_id':self.env.ref('mail.mail_activity_data_todo').id,'user_id':self.manager.id,'summary':'Private investigation'})
+        with self.assertRaises(AccessError):
+            activity.with_user(self.outsider).read(['summary'])
+
+    def test_no_financial_fields_or_stock_manager(self):
+        for user in [self.user,self.manager]:
+            self.assertFalse(user.has_group('stock.group_stock_manager'))
+        fields=self.env['gt.transit.reconciliation'].with_user(self.user).fields_get()
+        self.assertFalse(set(fields) & {'standard_price','estimated_exposure','cost_basis'})
