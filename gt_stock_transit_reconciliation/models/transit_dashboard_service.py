@@ -104,6 +104,13 @@ class Dashboard(models.AbstractModel):
             'possibly_overdue': [('deadline_status', '=', 'possibly_overdue')],
             'difference': [('physical_status', '=', 'difference_detected')], 'unmatched': [('physical_status', '=', 'unmatched')]}
 
+    def _labels(self):
+        return {'total': _('Total reconciliations · journeys'), 'active': _('Active transit · journeys'),
+            'matched': _('Matched · journeys'), 'partial': _('Partially received · journeys'),
+            'overdue': _('Definitely overdue · journeys'), 'possibly_overdue': _('Possibly overdue · journeys'),
+            'difference': _('Differences detected · journeys'), 'unmatched': _('Unmatched · journeys'),
+            'open_cases': _('Open discrepancy cases'), 'pending': _('Pending approvals · cases')}
+
     @api.model
     def get_options(self, company_id=None):
         clean, domain = self._scope({'company_id': company_id} if company_id else {})
@@ -188,7 +195,7 @@ class Dashboard(models.AbstractModel):
         company_stale = company_missing_age or not health['oldest_aging_snapshot'] or health['oldest_aging_snapshot'] < cutoff
         state = 'failure' if health['failed_work_count'] else 'processing' if health['pending_work_count'] else 'no_sync' if not health['latest_successful_refresh'] else 'stale' if company_stale else 'warning' if health['warning_count'] else 'healthy'
         manager = self.env.user.has_group(GROUP + 'group_manager')
-        result = {'filters': clean, 'kpis': kpis, 'aging': aging, 'routes': list(routes.values())[:200],
+        result = {'filters': clean, 'kpis': kpis, 'kpi_labels': self._labels(), 'aging': aging, 'routes': list(routes.values())[:200],
             'routes_truncated': len(routes) > 200, 'categories': categories, 'case_states': states, 'workload': list(workload.values()),
             'attention': attention_rows, 'calculated_at': fields.Datetime.now(), 'oldest_aging_snapshot': freshness[0],
             'aging_missing_count': missing_age, 'stale': bool(stale), 'capabilities': {'financial': manager, 'administration': manager},

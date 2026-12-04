@@ -1,12 +1,16 @@
 """Fresh, bounded reports with independent rendering-time authorization."""
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.tools.misc import format_amount
 from .transit_dashboard_service import GROUP
 
 
 class ReportService(models.AbstractModel):
     _name = 'gt.transit.report.service'
     _description = 'Authorized transit printing'
+
+    def _format_money(self, value, currency_id):
+        return format_amount(self.env, value, self.env['res.currency'].browse(currency_id))
 
     def _documents(self, model, docids, manager=False):
         if not self.env.user.has_group(GROUP + ('group_manager' if manager else 'group_user')):
@@ -43,7 +47,7 @@ class ReportService(models.AbstractModel):
             docs.evidence_ids.attachment_id.check_access('read')
             docs.proposal_ids.check_access('read')
         return {'docs': docs, 'doc_ids': docs.ids, 'doc_model': model, 'generated_at': fields.Datetime.now(),
-                'financial': financial, 'include_financial': bool(manager and requested)}
+                'financial': financial, 'include_financial': bool(manager and requested), 'format_money': self._format_money}
 
 
 class Statement(models.AbstractModel):
@@ -127,4 +131,4 @@ class Summary(models.AbstractModel):
             if len(docs) > 200:
                 raise ValidationError(_('Use summary-only output or narrow the dispatch cohort to at most 200 journeys.'))
         return {'docs': wizard, 'doc_ids': wizard.ids, 'doc_model': wizard._name, 'dashboard': dashboard,
-                'details': docs, 'generated_at': fields.Datetime.now()}
+                'details': docs, 'generated_at': fields.Datetime.now(), 'format_money': self.env['gt.transit.report.service']._format_money}

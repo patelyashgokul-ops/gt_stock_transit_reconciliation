@@ -3,7 +3,7 @@
     <h3>Estimated outstanding stock value</h3>
     <p>Physically outstanding stock at the current company product reference-UoM cost. This is not confirmed financial loss or an accounting valuation. Incomplete source processing may also limit coverage.</p>
     <table class="table table-sm"><thead><tr><th>Currency</th><th>Known outstanding</th><th>Known overdue subset</th><th>Missing-cost lines</th><th>Uncertain lines</th><th>Ownership exclusions</th><th>Oldest cost check</th></tr></thead><tbody>
-        <tr t-foreach="financial_rows" t-as="value"><td t-out="value['currency']"/><td t-out="value['known_value']"/><td t-out="value['known_overdue_value']"/><td t-out="value['missing_cost_count']"/><td t-out="value['uncertain_count']"/><td t-out="value['excluded_count']"/><td t-out="value['oldest_checked_at']"/></tr>
+        <tr t-foreach="financial_rows" t-as="value"><td t-out="value['currency']"/><td t-out="format_money(value['known_value'], value['currency_id'])"/><td t-out="format_money(value['known_overdue_value'], value['currency_id'])"/><td t-out="value['missing_cost_count']"/><td t-out="value['uncertain_count']"/><td t-out="value['excluded_count']"/><td t-out="value['oldest_checked_at']"/></tr>
     </tbody></table><p><strong>Incomplete estimate warning:</strong> missing cost, uncertain attribution and ownership exclusions are not valued as confirmed zero risk. Cost basis: current company product cost at calculation time.</p>
 </template>
 <template id="statement">
