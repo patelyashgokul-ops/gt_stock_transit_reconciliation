@@ -3,10 +3,12 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError
 from odoo.fields import Domain
 
-TRANSIT_MODELS = ('gt.transit.discrepancy', 'gt.transit.reconciliation')
+TRANSIT_MODELS = ('gt.transit.discrepancy', 'gt.transit.reconciliation', 'gt.transit.automation.config')
 
 
 def role_domain(records, domain, model_field):
+    if not records.env.su and not records.env.user.has_group('gt_stock_transit_reconciliation.group_manager'):
+        domain &= Domain(model_field, '!=', 'gt.transit.automation.config')
     if not records.env.su and not records.env.user.has_group('gt_stock_transit_reconciliation.group_user'):
         return domain & Domain(model_field, 'not in', TRANSIT_MODELS)
     return domain

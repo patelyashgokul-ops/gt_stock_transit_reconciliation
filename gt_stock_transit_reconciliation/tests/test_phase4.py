@@ -4,9 +4,13 @@ from unittest.mock import patch
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
 from .common import TransitCase
+from .test_backorders import TestBackorders
+from odoo.tests.common import new_test_user
 
 
 class TestPhase4(TransitCase):
+    picking = TestBackorders.picking
+    complete = TestBackorders.complete
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -380,3 +384,135 @@ class TestPhase4(TransitCase):
             self.assertEqual(cron.interval_type, unit)
             self.assertNotEqual(cron.user_id.id, 1)
             self.assertTrue(cron.user_id.has_group('gt_stock_transit_reconciliation.group_manager'))
+
+    def test_p4_04_native_backorders(self):
+        self.env['stock.quant']._update_available_quantity(self.product, self.wa.lot_stock_id, 100)
+        dispatch = self.picking(self.wa.lot_stock_id, self.company_transit)
+        receipt = self.picking(self.company_transit, self.w2.lot_stock_id, origins=dispatch.move_ids, picking_type=self.w2.int_type_id)
+        self.complete(dispatch, 80)
+        j = self.sync(dispatch.move_ids)
+        self.complete(receipt, 60)
+        self.request(receipt.move_ids)
+        self.process()
+        self.assertEqual(j.line_ids.outstanding, 20)
+        self.complete(dispatch.backorder_ids, 20)
+        self.request(dispatch.backorder_ids.move_ids)
+        self.process()
+        self.assertEqual(j.line_ids.outstanding, 40)
+        self.complete(receipt.backorder_ids, 40)
+        self.request(receipt.backorder_ids.move_ids)
+        self.process()
+        self.assertEqual(j.physical_status, 'matched')
+
+    def test_p4_06_50_51_native_returns(self):
+        dispatch = self.picking(self.wa.lot_stock_id, self.company_transit)
+        receipt = self.picking(self.company_transit, self.w2.lot_stock_id, 90, origins=dispatch.move_ids, picking_type=self.w2.int_type_id)
+        self.complete(dispatch, 100)
+        self.complete(receipt, 90)
+        j = self.sync(dispatch.move_ids)
+        returned = dispatch._create_return()
+        returned.move_ids.product_uom_qty = 10
+        returned.action_confirm()
+        self.complete(returned, 10)
+        self.request(returned.move_ids)
+        self.process()
+        self.assertEqual(j.line_ids.outstanding, 0)
+        self.assertEqual(j.exposure_ids.filtered('current').value, 0)
+        returned = receipt._create_return()
+        returned.move_ids.product_uom_qty = 5
+        returned.action_confirm()
+        self.complete(returned, 5)
+        self.request(returned.move_ids)
+        self.process()
+        self.assertEqual(j.line_ids.outstanding, 5)
+        self.assertEqual(j.exposure_ids.filtered('current').value, 125)
+
+    def test_p4_53_reference_uom(self):
+        move = self.env['stock.move'].create({'company_id': self.a.id, 'product_id': self.product.id,
+            'uom_id': self.pack_uom.id, 'product_uom_qty': 2, 'location_id': self.wa.lot_stock_id.id,
+            'location_dest_id': self.company_transit.id})
+        move._action_confirm()
+        self.env['stock.move.line'].create({'move_id': move.id, 'company_id': self.a.id, 'product_id': self.product.id,
+            'uom_id': self.pack_uom.id, 'quantity': 2, 'location_id': self.wa.lot_stock_id.id, 'location_dest_id': self.company_transit.id})
+        move.picked = True
+        move._action_done()
+        j = self.sync(move)
+        self.assertEqual(j.line_ids.outstanding, 12)
+        self.assertEqual(j.exposure_ids.filtered('current').value, 300)
+
+    def test_p4_55_56_tracking_identity(self):
+        for product in [self.lot_product, self.serial_product]:
+            product.with_company(self.a).standard_price = 10
+            lot = self.env['stock.lot'].create({'name': 'P4 tracked ' + str(product.id), 'product_id': product.id, 'company_id': self.a.id})
+            d = self.completed_move(product, self.wa.lot_stock_id, self.company_transit, 1, lot)
+            j = self.sync(d)
+            self.assertEqual(j.exposure_ids.filtered('current').value, 10)
+            self.assertEqual(j.exposure_ids.filtered('current').lot_id, lot)
+
+    def test_p4_zero_cost_attestation(self):
+        self.product.with_company(self.a).standard_price = 0
+        d, r = self.route()
+        j = self.sync(d)
+        self.env['gt.transit.zero.cost.wizard'].with_user(self.manager).create({'company_id': self.a.id,
+            'product_id': self.product.id, 'reason': 'Donated stock has no company acquisition cost.'}).action_confirm()
+        j.action_refresh_exposure()
+        self.assertEqual(j.exposure_ids.filtered('current').cost_status, 'zero_verified')
+        self.assertEqual(j.exposure_ids.filtered('current').value, 0)
+        self.assertEqual(self.financial.get_totals(self.a.ids)[0]['missing_cost_count'], 0)
+
+    def test_p4_43_47_reminders(self):
+        d, r = self.route()
+        j = self.sync(d)
+        case = self.env['gt.transit.discrepancy'].with_user(self.manager).create({'reconciliation_id': j.id,
+            'discrepancy_type': 'shortage', 'line_id': j.line_ids.id, 'quantity': 10,
+            'uom_id': self.product.uom_id.id, 'responsible_id': self.user.id})
+        self.env.flush_all()
+        self.env.cr.execute('UPDATE gt_transit_discrepancy SET create_date=%s WHERE id=%s',
+            [fields.Datetime.now() - timedelta(days=8), case.id])
+        case.invalidate_recordset()
+        notices = self.env['gt.transit.notice'].with_user(self.manager)
+        for i in range(2):
+            self.cfg.sudo().write({'reminder_id': 0})
+            notices._remind(self.cfg)
+        self.assertEqual(notices.search_count([('record_id', '=', case.id), ('event', '=', 'investigation_reminder')]), 1)
+        self.assertFalse(notices._notify(case, 'investigation_reminder', self.outsider, case.case_revision))
+
+    def test_p4_40_missing_policy_alert(self):
+        d, r = self.route()
+        j = self.sync(d)
+        self.assertFalse(j.expected_arrival_at)
+        self.assertEqual(j.deadline_status, 'no_policy')
+        self.assertTrue(j.activity_ids)
+        count = len(j.activity_ids)
+        self.sync(d)
+        self.assertEqual(len(j.activity_ids), count)
+
+    def test_p4_57_68_76_77_company_costs(self):
+        manager = new_test_user(self.env, login='p4_multi_manager', groups='gt_stock_transit_reconciliation.group_manager',
+            company_id=self.a.id, company_ids=[(6, 0, (self.a | self.b).ids)])
+        wa = self.env['stock.warehouse'].create({'name': 'P4 B source', 'code': 'P4BS', 'company_id': self.b.id})
+        wb = self.env['stock.warehouse'].create({'name': 'P4 B destination', 'code': 'P4BD', 'company_id': self.b.id})
+        self.product.with_company(self.b).standard_price = 70
+        cfg = self.env['gt.transit.automation.config'].with_user(manager).with_context(allowed_company_ids=self.b.ids).create({'company_id': self.b.id, 'enabled': True})
+        d = self.completed_move(self.product, wa.lot_stock_id, self.location, 10, company=self.b)
+        self.env['stock.move'].create({'company_id': self.b.id, 'product_id': self.product.id, 'uom_id': self.product.uom_id.id,
+            'product_uom_qty': 10, 'location_id': self.location.id, 'location_dest_id': wb.lot_stock_id.id,
+            'move_orig_ids': [(6, 0, d.ids)]})
+        service = self.env['gt.transit.automation'].with_user(manager).with_context(allowed_company_ids=self.b.ids).with_company(self.b)
+        job = service.env['gt.transit.sync.job']._request(d.with_env(service.env))
+        service._process(cfg)
+        self.assertEqual(job.reconciliation_id.exposure_ids.filtered('current').unit_cost, 70)
+        self.assertEqual(job.reconciliation_id.company_id, self.b)
+        ja = self.sync(self.route()[0])
+        self.assertEqual(ja.exposure_ids.filtered('current').unit_cost, 25)
+        exposure = self.financial.with_user(manager).with_context(allowed_company_ids=(self.a | self.b).ids)
+        self.assertEqual(len(exposure.get_totals((self.a | self.b).ids)), 2)
+        self.assertNotIn(job.reconciliation_id, self.env['gt.transit.reconciliation'].with_user(self.manager).search([]))
+        self.assertNotIn(job.reconciliation_id.exposure_ids, self.financial.search([]))
+
+    def test_p4_operational_aggregation_has_no_money(self):
+        j = self.sync(self.route()[0])
+        result = self.env['gt.transit.batch'].with_user(self.user).get_operational_summary(self.a.ids)[0]
+        self.assertEqual(result['physical_status']['in_transit'], 1)
+        self.assertNotIn('value', str(result))
+        self.assertNotIn('cost', str(result))

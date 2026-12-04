@@ -249,6 +249,11 @@ class Automation(models.AbstractModel):
                         ('anchor_move_id', 'in', graph.ids)])
                     before = {j.id: j.source_revision for j in previous}
                     journeys = engine._sync_moves(job.move_id)
+                    for journey in journeys.filtered(lambda j: j.deadline_status == 'no_policy'):
+                        if cfg.alert_enabled:
+                            period = (fields.Date.today() - fields.Date.to_date(journey.create_date)).days // cfg.reminder_days
+                            if not self.env['gt.transit.notice']._notify(journey, 'missing_route_configuration', cfg.reviewer_id, 'missing_policy', period) and not cfg.reviewer_id:
+                                cfg.sudo().write({'operational_warning': 'Missing route policy; configure an authorized review recipient.'})
                     outcome = 'unmatched' if any(j.physical_status == 'unmatched' for j in journeys) else 'warning' if any(j.sync_warning or j.aging_warning for j in journeys) else 'success'
                     job.sudo().write({'state': 'completed' if job.generation == generation else 'pending',
                         'completed_generation': generation, 'completed_at': fields.Datetime.now(),
@@ -319,18 +324,28 @@ class Automation(models.AbstractModel):
         configurations = self.env['gt.transit.automation.config'].with_context(allowed_company_ids=self.env.user.company_ids.ids).search([
             ('company_id', 'in', self.env.user.company_ids.ids), ('enabled', '=', True)], order='company_id')
         for original in configurations:
-            service = self.with_context(allowed_company_ids=[original.company_id.id]).with_company(original.company_id)
-            cfg = original.with_env(service.env)
-            if mode == 'sync':
-                service._discover(cfg)
-                service._process(cfg)
-                service.env['gt.transit.sync.run']._advance_company(cfg)
-                service.env['gt.transit.sync.execution']._cleanup(cfg)
-            elif mode == 'aging' and cfg.aging_enabled:
-                service._monitor(cfg)
-                service._process(cfg)
-            elif mode == 'reminders' and cfg.reminders_enabled:
-                service.env['gt.transit.notice']._remind(cfg)
+            company_id, config_id = original.company_id.id, original.id
+            for attempt in range(3):
+                service = self.with_context(allowed_company_ids=[company_id]).with_company(self.env['res.company'].browse(company_id))
+                cfg = service.env['gt.transit.automation.config'].browse(config_id)
+                try:
+                    if mode == 'sync':
+                        service._discover(cfg)
+                        service._process(cfg)
+                        service.env['gt.transit.sync.run']._advance_company(cfg)
+                        service.env['gt.transit.sync.execution']._cleanup(cfg)
+                    elif mode == 'aging' and cfg.aging_enabled:
+                        service._monitor(cfg)
+                        service._process(cfg)
+                    elif mode == 'reminders' and cfg.reminders_enabled:
+                        service.env['gt.transit.notice']._remind(cfg)
+                    break
+                except OperationalError:
+                    # Cron does not use HTTP's retry wrapper. Restart this entire company
+                    # transaction, keeping already committed company batches intact.
+                    self.env['ir.cron']._rollback_progress()
+                    if attempt == 2:
+                        raise
             # Supported cron batch boundary; private helpers never commit manual transactions.
             if not self.env['ir.cron']._commit_progress(1, remaining=0):
                 return
