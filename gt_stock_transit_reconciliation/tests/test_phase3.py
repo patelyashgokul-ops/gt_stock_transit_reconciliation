@@ -332,7 +332,7 @@ class TestPhase3(TransitCase):
         case = self.prepare()
         def fingerprints():
             values = []
-            for table in ('stock_move', 'stock_move_line', 'stock_quant', 'account_move', 'account_move_line'):
+            for table in ('stock_move', 'stock_move_line', 'stock_quant', 'product_value', 'account_move', 'account_move_line'):
                 self.cr.execute('SELECT to_regclass(%s)', [table])
                 if self.cr.fetchone()[0]:
                     self.cr.execute('SELECT md5(COALESCE(string_agg(t::text, %s ORDER BY id), %s)) FROM ' + table + ' t', ['', ''])
@@ -519,6 +519,21 @@ class TestPhase3(TransitCase):
         fresh = self.env['gt.transit.case.review.wizard'].with_user(self.reviewer).with_context(renewed['context']).create({})
         fresh.action_apply()
         self.assertEqual(case.status, 'resolved')
+
+    def test_p3_manual_reports_keep_their_declared_scope(self):
+        journey, dispatch, _ = self.route()
+        nonquantity = self.env['gt.transit.discrepancy'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'line_id': journey.line_ids.id,
+            'discrepancy_type': 'other', 'description': 'Documentation needs review.'})
+        physical_report = self.env['gt.transit.discrepancy'].with_user(self.manager).create({
+            'reconciliation_id': journey.id, 'line_id': journey.line_ids.id,
+            'discrepancy_type': 'other', 'quantity': 3, 'description': 'Three cartons reported affected.'})
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 2)
+        receipt.move_orig_ids = dispatch
+        journey.action_refresh()
+        self.assertEqual(nonquantity.quantity, 0)
+        self.assertEqual(nonquantity.uom_id, self.product.uom_id)
+        self.assertEqual(physical_report.quantity, 3)
 
 
 from odoo import fields
