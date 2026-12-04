@@ -202,6 +202,8 @@ class Case(models.Model):
                 raise ValidationError('Reported quantity must comply with the reference UoM precision.')
             if case.reason_id.discrepancy_type and case.reason_id.discrepancy_type != case.discrepancy_type:
                 raise ValidationError('Reason is not applicable to this discrepancy type.')
+            if case.reason_id.applicable_type_ids and case.discrepancy_type not in case.reason_id.applicable_type_ids.mapped('code'):
+                raise ValidationError('Reason is not applicable to this discrepancy type.')
 
     def unlink(self):
         raise AccessError('Investigation history cannot be deleted.')
@@ -262,6 +264,8 @@ class Case(models.Model):
         self._check_owner(self.responsible_id)
         if reason.discrepancy_type and reason.discrepancy_type != self.discrepancy_type:
             raise ValidationError('Reason does not apply to this discrepancy.')
+        if reason.applicable_type_ids and self.discrepancy_type not in reason.applicable_type_ids.mapped('code'):
+            raise ValidationError('Reason does not apply to this discrepancy.')
         if not (self.proposed_resolution or '').strip() or (reason.explanation_required and not (self.root_cause or '').strip()):
             raise ValidationError('Explain the proposed resolution and root cause.')
         evidence = self.evidence_ids.filtered('active')
@@ -321,9 +325,10 @@ class Case(models.Model):
         return {'case_revision': self.case_revision, 'type': self.discrepancy_type, 'quantity': self.quantity,
             'product': self.product_id.id, 'lot': self.lot_id.id, 'uom': self.uom_id.id,
             'reason': [reason.id, reason.code, reason.name, reason.description, reason.evidence_required,
-                       reason.explanation_required, reason.stock_reference_required],
+                       reason.explanation_required, reason.stock_reference_required, sorted(reason.applicable_type_ids.mapped('code'))],
             'resolution': self.resolution_type, 'explanation': self.proposed_resolution, 'root_cause': self.root_cause,
             'proposed_quantity': quantity, 'approved_before': self.approved_quantity,
+            'investigation_description': self.description, 'investigation_notes': self.investigation_notes,
             'evidence': [[e.id, e.revision, e.checksum] for e in evidence.sorted('id')],
             'moves': moves.sorted('id').ids, 'matching_link': self.matching_link_id.id,
             'source_revision': self.reconciliation_id.source_revision,
@@ -423,7 +428,13 @@ class Case(models.Model):
         self.activity_ids.filtered(lambda a: a.summary and a.summary.startswith('Transit:')).with_context(mail_activity_quick_update=True).unlink()
 
     def _activity(self, event, recipient, replace=True):
-        self._check_owner(recipient)
+        try:
+            self._check_owner(recipient)
+        except (AccessError, ValidationError):
+            # Access revocation must not roll back newly synchronized physical
+            # facts. No activity or notification is sent to this recipient.
+            self._event('activity_recipient_unavailable', 'Assign a currently authorized investigator before continuing review.')
+            return False
         summary = 'Transit: ' + event.replace('_', ' ').title()
         if replace:
             self._close_activities()
@@ -462,6 +473,9 @@ class Case(models.Model):
             detected['overdue:journey'] = None
         policy = journey._select_policy()
         automatic = len(policy) == 1 and policy.auto_create_cases
+        owner = policy.responsible_id if len(policy) == 1 else self.env['res.users']
+        if owner and (not owner.active or journey.company_id not in owner.company_ids or not owner.has_group(GROUP + 'user')):
+            owner = self.env['res.users']
         for key, finding in detected.items():
             existing = cases.filtered(lambda c: c.finding_key == key)
             if existing or not automatic:
@@ -479,7 +493,7 @@ class Case(models.Model):
             quantity = (line.excess if kind.startswith(('excess', 'unexpected')) else line.outstanding) if line else 0
             case = self.create({'reconciliation_id': journey.id, 'discrepancy_type': kind,
                 'line_id': line.id, 'quantity': quantity, 'uom_id': line.uom_id.id,
-                'responsible_id': policy.responsible_id.id,
+                'responsible_id': owner.id,
                 'description': finding.detail if finding else 'Transit deadline requires investigation; possible delay remains uncertain.'})
             case._set({'detection_source': 'engine', 'finding_key': key, 'finding_id': finding.id if finding else False,
                 'severity': 'critical' if kind in ('inconsistent_source_quantity', 'invalid_reversal', 'ambiguous_movement_attribution') else

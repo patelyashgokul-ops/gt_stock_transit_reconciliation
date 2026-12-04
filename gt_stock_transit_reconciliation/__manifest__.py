@@ -15,7 +15,7 @@
           'security/ir.access.csv',
           'security/record_rules.xml',
           'data/sequence.xml',
-          'data/discrepancy_reason_data.xml',
+          'data/discrepancy_reason_data.xml', 'data/discrepancy_kind_data.xml',
           'views/transit_reconciliation_views.xml',
           'views/transit_discrepancy_views.xml',
           'views/transit_reason_views.xml',

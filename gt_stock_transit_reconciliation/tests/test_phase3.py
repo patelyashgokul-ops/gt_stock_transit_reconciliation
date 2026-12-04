@@ -345,5 +345,108 @@ class TestPhase3(TransitCase):
         self.env.flush_all()
         self.assertEqual(before, fingerprints())
 
+    def test_p3_17_verified_dispatch_attribution(self):
+        picking = self.env['stock.picking'].create({'picking_type_id': self.wa.int_type_id.id,
+            'location_id': self.wa.lot_stock_id.id, 'location_dest_id': self.company_transit.id})
+        first = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 100)
+        second = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 50)
+        (first | second).write({'picking_id': picking.id})
+        first.date = second.date - timedelta(days=1)
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 100)
+        receipt.move_orig_ids = first
+        journey = self.sync(first)
+        journey._refresh_aging(second.date + timedelta(hours=24))
+        self.assertEqual(journey.line_ids.outstanding, 50)
+        self.assertEqual(journey.aging_confidence, 'exact')
+        self.assertEqual(journey.age_hours, 24)
+        self.assertEqual(journey.oldest_outstanding_at, second.date)
+        self.assertEqual(journey.aging_details[0]['remaining_min'], 50)
+        receipt.move_orig_ids = first | second
+        journey.action_refresh()
+        journey._refresh_aging(second.date + timedelta(hours=25))
+        self.assertEqual(journey.line_ids.outstanding, 50)
+        self.assertEqual(journey.aging_confidence, 'uncertain')
+        self.assertEqual(journey.youngest_age_hours, 25)
+        self.assertEqual(journey.age_hours, 49)
+        self.assertEqual(journey.deadline_status, 'possibly_overdue')
+
+    def test_p3_23_25_automatic_tracking_findings(self):
+        self.policy.auto_create_cases = True
+        for product in [self.lot_product, self.serial_product]:
+            lot1 = self.env['stock.lot'].create({'name': 'P3-dispatch-' + str(product.id), 'product_id': product.id, 'company_id': self.a.id})
+            lot2 = self.env['stock.lot'].create({'name': 'P3-receipt-' + str(product.id), 'product_id': product.id, 'company_id': self.a.id})
+            dispatch = self.completed_move(product, self.wa.lot_stock_id, self.company_transit, 1, lot1)
+            receipt = self.completed_move(product, self.company_transit, self.w2.lot_stock_id, 1, lot2)
+            receipt.move_orig_ids = dispatch
+            journey = self.sync(dispatch)
+            self.assertIn('unexpected_' + product.tracking, journey.discrepancy_ids.mapped('discrepancy_type'))
+            self.assertEqual(journey.line_ids.filtered(lambda l: l.lot_id == lot1).outstanding, 1)
+        dispatch = self.completed_move(self.product, self.wa.lot_stock_id, self.company_transit, 10)
+        receipt = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 12)
+        receipt.move_orig_ids = dispatch
+        journey = self.sync(dispatch)
+        self.assertIn('excess_receipt', journey.discrepancy_ids.mapped('discrepancy_type'))
+
+    def test_p3_27_quantities_change_same_finding_case(self):
+        self.policy.auto_create_cases = True
+        journey, dispatch, receipt = self.route()
+        receipt._action_cancel()
+        journey.action_refresh()
+        case = journey.discrepancy_ids
+        original_id = case.id
+        later = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 4)
+        later.move_orig_ids = dispatch
+        journey.action_refresh()
+        self.assertEqual(journey.discrepancy_ids.id, original_id)
+        self.assertEqual(case.quantity, 6)
+        self.assertEqual(case.original_quantity, 10)
+        self.assertTrue(self.env['gt.transit.audit'].search([('discrepancy_id', '=', original_id), ('event_type', '=', 'source_facts_changed')]))
+
+    def test_p3_47_duplicate_allocation_across_cases(self):
+        journey = self.route()[0]
+        first = self.prepare(self.case(journey), 6)
+        first.action_submit_resolution()
+        first.with_user(self.reviewer).action_approve_resolution()
+        second = self.prepare(self.case(journey), 5)
+        with self.assertRaises(ValidationError):
+            second.action_submit_resolution()
+
+    def test_p3_resolution_eligibility_cannot_claim_unrelated_receipt(self):
+        case = self.prepare(resolution='received_later')
+        with self.assertRaises(ValidationError):
+            case.action_submit_resolution()
+        other = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        case.write({'stock_move_ids': [(6, 0, other.ids)]})
+        with self.assertRaises(ValidationError):
+            case.action_submit_resolution()
+
+    def test_p3_disappeared_finding_invalidates_submission(self):
+        self.policy.auto_create_cases = True
+        journey, dispatch, receipt = self.route()
+        receipt._action_cancel()
+        journey.action_refresh()
+        case = self.prepare(journey.discrepancy_ids)
+        case.action_submit_resolution()
+        proposal = case.current_proposal_id
+        later = self.completed_move(self.product, self.company_transit, self.w2.lot_stock_id, 10)
+        later.move_orig_ids = dispatch
+        journey.action_refresh()
+        self.assertEqual(case.status, 'investigating')
+        self.assertEqual(proposal.decision, 'invalidated')
+        self.assertFalse(case.finding_present)
+        self.assertEqual(case.quantity, 0)
+
+    def test_p3_context_and_follower_security(self):
+        case = self.case()
+        attachment = self.env['ir.attachment'].with_user(self.user).with_context(
+            default_public=True, default_access_token='forged', default_res_model=case._name, default_res_id=case.id).create({
+            'name': 'private', 'raw': b'case private data'})
+        self.assertFalse(attachment.public)
+        self.assertFalse(attachment.access_token)
+        with self.assertRaises(AccessError):
+            case.message_subscribe(partner_ids=self.outsider.partner_id.ids)
+        with self.assertRaises(AccessError):
+            case.message_post(body='private', partner_ids=self.outsider.partner_id.ids)
+
 
 from odoo import fields
