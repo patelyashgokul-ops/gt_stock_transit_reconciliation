@@ -170,6 +170,44 @@ class Case(models.Model):
         current = self.proposal_ids.filtered(lambda p: p.decision == 'approved' and p.validity in ('current', 'legacy'))
         current.sudo().write({'validity': 'superseded', 'superseded_at': fields.Datetime.now()})
 
+    def action_revise_reported_scope(self, quantity=None, explanation=None, expected_revision=None):
+        """Correct a manual report without changing its original facts or stock."""
+        self._authorize(investigator=True)
+        if quantity is None:
+            return {'type': 'ir.actions.act_window', 'res_model': 'gt.transit.scope.wizard', 'view_mode': 'form',
+                    'target': 'new', 'context': {'default_case_id': self.id, 'default_quantity': self.manual_scope_quantity,
+                                               'default_case_revision': self.case_revision}}
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if self.detection_source != 'manual' or self.status not in ('open', 'investigating', 'rejected', 'reopened'):
+                raise UserError('Only an editable manual report can have its reported scope corrected.')
+            if expected_revision is not None and expected_revision != self.case_revision:
+                raise UserError('This report changed. Open a new correction dialog.')
+            if not math.isfinite(quantity) or quantity < 0 or len((explanation or '').strip()) < 10:
+                raise ValidationError('A finite nonnegative scope and meaningful correction explanation are required.')
+            if quantity and self.scope_kind == 'review':
+                raise ValidationError('A nonquantity review cannot allocate units.')
+            if quantity and not self.line_id:
+                raise ValidationError('A quantity report requires an affected product line.')
+            if self.discrepancy_type == 'damage' and quantity > max(self.line_id.gross_dispatched, self.line_id.gross_received):
+                raise ValidationError('Damage exceeds the observed source quantity.')
+            old = self.manual_scope_quantity
+            if old == quantity:
+                return True
+            current = min(quantity, self._pool_capacity()) if self.scope_kind == 'source' else quantity
+            self._invalidate_allocations('The manually reported scope was corrected: ' + explanation)
+            self._set({'quantity': current, 'manual_scope_quantity': quantity, 'case_revision': self.case_revision + 1,
+                       'source_review_required': bool(self.approved_quantity)})
+            self._event('reported_scope_revised', explanation, old, quantity)
+            if self.discrepancy_type == 'damage':
+                reports = self.search([('reconciliation_id', '=', self.reconciliation_id.id),
+                    ('line_id', '=', self.line_id.id), ('discrepancy_type', '=', 'damage')])
+                overlaps = reports.filtered(lambda c: c.quantity > 0)
+                reports._set({'damage_overlap': False})
+                if len(overlaps) > 1:
+                    overlaps._set({'damage_overlap': True})
+        return True
+
     def _authorize(self, manager=False, investigator=False):
         self.ensure_one()
         self.check_access('read')
@@ -222,7 +260,7 @@ class Case(models.Model):
     @api.model_create_multi
     def create(self, vals_list):
         allowed = {'reconciliation_id', 'line_id', 'discrepancy_type', 'reason_id', 'responsible_id', 'quantity',
-                   'uom_id', 'description', 'damage_location', 'discovery_date', 'investigation_due'}
+                   'uom_id', 'description', 'damage_location', 'discovery_date', 'investigation_due', 'scope_kind'}
         # Strip context defaults, including material system fields and M2M commands.
         clean = self.with_context({k: v for k, v in self.env.context.items() if not k.startswith('default_')},
                                   mail_create_nosubscribe=True, mail_create_nolog=True)
@@ -231,6 +269,13 @@ class Case(models.Model):
             if set(incoming) - allowed:
                 raise AccessError('Case identity and review metadata are system managed.')
             vals = dict(incoming)
+            kind = vals.get('discrepancy_type', 'other')
+            scope = vals.get('scope_kind') or self._default_scope(kind, vals.get('quantity', 0))
+            if kind != 'other' and scope != self._default_scope(kind, vals.get('quantity', 0)):
+                raise ValidationError('This discrepancy type has a fixed investigation scope.')
+            if vals.get('quantity') and scope != 'review' and not vals.get('line_id'):
+                raise ValidationError('Quantity investigations require an affected product line.')
+            vals.update(scope_kind=scope, scope_initialized=True, manual_scope_quantity=vals.get('quantity', 0))
             journey = self.env['gt.transit.reconciliation'].browse(vals.get('reconciliation_id')).exists()
             journey.ensure_one()
             journey.check_access('read')
@@ -309,7 +354,7 @@ class Case(models.Model):
                 raise ValidationError('Use the affected product reference UoM.')
             if case.uom_id and not math.isclose(case.quantity, case.uom_id.round(case.quantity), abs_tol=1e-9, rel_tol=1e-9):
                 raise ValidationError('Reported quantity must comply with the reference UoM precision.')
-            if case.discrepancy_type == 'damage' and case.product_id.tracking == 'serial' and case.quantity != 1:
+            if case.discrepancy_type == 'damage' and case.product_id.tracking == 'serial' and case.quantity not in (0, 1):
                 raise ValidationError('A damage report for one serial identity must report exactly one unit.')
             if case.reason_id.discrepancy_type and case.reason_id.discrepancy_type != case.discrepancy_type:
                 raise ValidationError('Reason is not applicable to this discrepancy type.')
@@ -409,7 +454,7 @@ class Case(models.Model):
             raise ValidationError('Proposed quantity must be finite and nonnegative.')
         if self.uom_id and not math.isclose(quantity, self.uom_id.round(quantity), abs_tol=1e-9, rel_tol=1e-9):
             raise ValidationError('Proposed quantity must comply with the reference UoM precision.')
-        if self.quantity:
+        if self.quantity and self.scope_kind != 'review':
             renewed_review = (quantity == 0 and self.source_review_required and self.approved_quantity > 0 and
                 self.resolution_type in ('administrative_acknowledgment', 'documentation_correction', 'matching_correction',
                                          'received_later', 'returned_to_source', 'other'))
@@ -421,13 +466,8 @@ class Case(models.Model):
             # Physical-difference allocations share a capacity even when two
             # reporters chose different discrepancy labels. Damage is a separate
             # condition and never consumes physical shortage/receipt capacity.
-            others = self.search([('reconciliation_id', '=', self.reconciliation_id.id), ('line_id', '=', self.line_id.id),
-                                  ('discrepancy_type', '=' if self.discrepancy_type == 'damage' else '!=', 'damage'),
-                                  ('id', '!=', self.id)])
-            original_scope = next((max(row[8], row[9]) for row in (self.original_facts or {}).get('lines', [])
-                                   if row[0] == self.line_id.id), 0)
-            if quantity and self.uom_id.compare(sum(others.mapped('approved_quantity')) + self.approved_quantity + quantity,
-                                   max(original_scope, self.original_quantity, self.quantity, self.line_id.outstanding, self.line_id.excess)) > 0:
+            if self.uom_id.compare(sum(self._pool_others().mapped('active_approved_quantity')) + self.active_approved_quantity + quantity,
+                                   self._pool_capacity()) > 0:
                 raise ValidationError('Affected units have already been administratively allocated in another case.')
         elif quantity:
             raise ValidationError('Nonquantity findings cannot allocate units.')
@@ -446,7 +486,7 @@ class Case(models.Model):
             current_physical = self._material_facts(self.reconciliation_id, self.line_id)
             if all((self.original_facts or {}).get(key) == current_physical[key] for key in ('lines', 'links')):
                 raise ValidationError('No verified source correction has changed the originally detected facts.')
-        if self.resolution_type == 'confirmed_loss' and (not self.line_id or quantity <= 0 or self.line_id.uom_id.compare(quantity, self.line_id.outstanding) > 0):
+        if self.resolution_type == 'confirmed_loss' and (self.scope_kind != 'source' or not self.line_id or quantity <= 0 or self.line_id.uom_id.compare(quantity, self.line_id.outstanding) > 0):
             raise ValidationError('Confirmed loss requires an affected physical outstanding identity.')
         if self.resolution_type == 'matching_correction':
             link = self.matching_link_id
@@ -455,7 +495,7 @@ class Case(models.Model):
                 (self.line_id and link.line_id != self.line_id) or link.attribution_method != 'manual' or
                 not link.active or not link.review_reference):
                 raise ValidationError('Matching correction requires an active authorized matching review.')
-        if self.resolution_type == 'confirmed_damage' and self.discrepancy_type != 'damage':
+        if self.resolution_type == 'confirmed_damage' and (self.discrepancy_type != 'damage' or quantity <= 0):
             raise ValidationError('Confirmed damage requires a damage report.')
         disposals = self.disposal_move_ids
         disposals.check_access('read')
@@ -466,12 +506,17 @@ class Case(models.Model):
                 raise ValidationError('Disposed damage requires completed standard scrap references on this journey receipt and tracking identity.')
         if self.damage_overlap and self.resolution_type == 'confirmed_damage':
             raise ValidationError('Potential overlapping damage reports require source-unit attribution; confirmation is blocked.')
+        if self.scope_kind == 'source' and quantity and self.resolution_type in ('documentation_correction', 'matching_correction'):
+            raise ValidationError('A corrected movement or match cannot administratively consume a remaining physical difference.')
         return {'case_revision': self.case_revision, 'type': self.discrepancy_type, 'quantity': self.quantity,
             'product': self.product_id.id, 'lot': self.lot_id.id, 'uom': self.uom_id.id,
             'reason': [reason.id, reason.code, reason.name, reason.description, reason.evidence_required,
                        reason.explanation_required, reason.stock_reference_required, sorted(reason.applicable_type_ids.mapped('code'))],
             'resolution': self.resolution_type, 'explanation': self.proposed_resolution, 'root_cause': self.root_cause,
             'proposed_quantity': quantity, 'approved_before': self.approved_quantity,
+            'active_approved_before': self.active_approved_quantity, 'allocation_pool': self._pool_name(),
+            'scope_kind': self.scope_kind, 'scope_move_ids': self._scope_move_ids(),
+            'reaffirmed_quantity': self._reaffirm_quantity(quantity),
             'source_review_required': self.source_review_required,
             'investigation_description': self.description, 'investigation_notes': self.investigation_notes,
             'evidence': [[e.id, e.revision, e.checksum] for e in evidence.sorted('id')],
@@ -492,6 +537,7 @@ class Case(models.Model):
                 'case_id': self.id, 'revision': self.case_revision, 'snapshot': snapshot,
                 'source_revision': self.reconciliation_id.source_revision, 'submitted_by': self.env.uid,
                 'submitted_at': fields.Datetime.now()})
+            proposal.sudo().write({'validity': 'pending'})
             self._set({'current_proposal_id': proposal.id, 'submitted_revision': self.reconciliation_id.source_revision})
             self._set({'current_facts': snapshot['facts'], 'material_digest': digest([snapshot['facts'], self.finding_present])})
             self._transition(('investigating',), 'pending_approval', 'resolution_submitted', str(proposal.id))
@@ -509,7 +555,7 @@ class Case(models.Model):
         with self.env.cr.savepoint():
             self._lock_workflow()
             self._transition(('pending_approval',), 'investigating', 'submission_withdrawn')
-            self.current_proposal_id.sudo().write({'decision': 'withdrawn'})
+            self.current_proposal_id.sudo().write({'decision': 'withdrawn', 'validity': 'superseded'})
             self._close_activities()
         return True
 
@@ -529,10 +575,14 @@ class Case(models.Model):
             if proposal.revision != self.case_revision or proposal.snapshot != self._snapshot():
                 raise UserError('The proposal, reason, evidence or source facts changed; withdraw and renew the review.')
             quantity = proposal.snapshot['proposed_quantity'] if approve else 0
+            reaffirmed = proposal.snapshot.get('reaffirmed_quantity', 0) if approve else 0
             proposal.sudo().write({'decision': 'approved' if approve else 'rejected', 'reviewed_by': self.env.uid,
-                'reviewed_at': fields.Datetime.now(), 'review_notes': notes, 'approved_quantity': quantity})
+                'reviewed_at': fields.Datetime.now(), 'review_notes': notes, 'approved_quantity': quantity,
+                'reaffirmed_quantity': reaffirmed, 'validity': 'current' if approve else 'superseded'})
             self._set({'reviewer_id': self.env.uid, 'reviewed_at': fields.Datetime.now(), 'review_notes': notes or '',
                 'approved_quantity': self.approved_quantity + quantity,
+                'active_approved_quantity': self.active_approved_quantity + quantity + reaffirmed,
+                'allocation_pool': self._pool_name(),
                 'source_review_required': False if approve else self.source_review_required,
                 'late_receipt_review': False if approve else self.late_receipt_review})
             partial = approve and self.quantity and self.uom_id.compare(self.remaining_quantity, 0) > 0
@@ -567,6 +617,8 @@ class Case(models.Model):
             if not (self.review_explanation or '').strip():
                 raise ValidationError('Provide a reason for reopening.')
             self._transition(('resolved',), 'reopened', 'case_reopened', self.review_explanation)
+            self._invalidate_allocations('Manager requested renewed review: ' + self.review_explanation)
+            self._set({'source_review_required': bool(self.approved_quantity)})
             if self.responsible_id:
                 self._activity('reopened', self.responsible_id)
         return True
@@ -622,6 +674,10 @@ class Case(models.Model):
         self.ensure_one()
         facts = self._material_facts(self.reconciliation_id, self.line_id)
         references = self.stock_move_ids | self.disposal_move_ids
+        historical = self.proposal_ids.filtered(lambda p: p.decision == 'approved' and p.validity in ('current', 'legacy'))
+        for proposal in historical:
+            references |= self.env['stock.move'].browse(proposal.snapshot.get('moves', []) +
+                [row[0] for row in proposal.snapshot.get('disposals', [])])
         references.check_access('read')
         # Compare evidence-bearing facts, excluding downstream graph edges and
         # display metadata that do not invalidate a completed receipt/correction.
@@ -693,20 +749,21 @@ class Case(models.Model):
             changed = bool(case.material_digest) and digest([previous_normalized, case.finding_present]) != material
             vals = {'material_digest': material, 'current_facts': facts, 'finding_present': present,
                     'source_revision_current': journey.source_revision}
-            if case.line_id and case.discrepancy_type in ('shortage', 'excess_receipt', 'missing_lot', 'unexpected_lot', 'missing_serial', 'unexpected_serial'):
+            if case.line_id and case.scope_kind == 'source':
                 current_quantity = case.line_id.excess if case.discrepancy_type.startswith(('excess', 'unexpected')) else case.line_id.outstanding
-                vals['quantity'] = current_quantity if case.detection_source == 'engine' else min(case.original_quantity, current_quantity)
+                vals['quantity'] = current_quantity if case.detection_source == 'engine' else min(case.manual_scope_quantity, current_quantity)
             case._set(vals)
             if changed:
                 case._set({'case_revision': case.case_revision + 1})
                 if case.approved_quantity:
+                    case._invalidate_allocations('Material source facts changed; historical approvals retained.')
                     case._set({'source_review_required': True})
                 case._event('source_facts_changed', 'Relevant source facts changed; previous decisions retained.', previous, facts)
                 if case.status == 'pending_approval':
-                    case.current_proposal_id.sudo().write({'decision': 'invalidated'})
+                    case.current_proposal_id.sudo().write({'decision': 'invalidated', 'validity': 'superseded'})
                     case._transition(('pending_approval',), 'investigating', 'approval_invalidated')
                     case._close_activities()
-                elif case.status == 'resolved':
+                elif case.status == 'resolved' and not (case.detection_source == 'manual' and not case.manual_scope_quantity):
                     case._transition(('resolved',), 'reopened', 'case_reopened', 'Material stock facts changed after approval.')
                     old_received = {row[0]: row[5] for row in (previous or {}).get('lines', [])}
                     if any(row[5] > old_received.get(row[0], 0) for row in facts['lines']):
@@ -732,6 +789,15 @@ class ReviewWizard(models.TransientModel):
     proposal_snapshot = fields.Json(related='proposal_id.snapshot', readonly=True)
     severity = fields.Selection([(x, x.title()) for x in ['low', 'normal', 'high', 'critical']])
 
+    @api.constrains('case_id', 'proposal_id')
+    def _validate_target(self):
+        for wizard in self:
+            wizard.case_id._authorize(manager=True)
+            if wizard.proposal_id:
+                wizard.proposal_id.check_access('read')
+                if wizard.proposal_id.case_id != wizard.case_id:
+                    raise ValidationError('Proposal must belong to this authorized case.')
+
     def action_apply(self):
         self.ensure_one()
         if self.operation == 'assign':
@@ -742,4 +808,23 @@ class ReviewWizard(models.TransientModel):
             if not self.proposal_id or self.proposal_id.case_id != self.case_id:
                 raise UserError('Open the current submission before reviewing it.')
             self.case_id._review(self.operation == 'approve', self.explanation, self.proposal_id.id, self.case_revision)
+        return {'type': 'ir.actions.act_window_close'}
+
+
+class ScopeWizard(models.TransientModel):
+    _name = 'gt.transit.scope.wizard'
+    _description = 'Correct a manually reported investigation scope'
+    case_id = fields.Many2one('gt.transit.discrepancy', required=True)
+    quantity = fields.Float(required=True)
+    explanation = fields.Text(required=True)
+    case_revision = fields.Integer(required=True)
+
+    @api.constrains('case_id')
+    def _validate_target(self):
+        for wizard in self:
+            wizard.case_id._authorize(investigator=True)
+
+    def action_apply(self):
+        self.ensure_one()
+        self.case_id.action_revise_reported_scope(self.quantity, self.explanation, self.case_revision)
         return {'type': 'ir.actions.act_window_close'}
