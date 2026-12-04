@@ -10,5 +10,7 @@ class Reason(models.Model):
     active = fields.Boolean(default=True)
     description = fields.Text()
     evidence_required = fields.Boolean()
+    explanation_required = fields.Boolean(default=True)
+    stock_reference_required = fields.Boolean()
     discrepancy_type = fields.Selection([('shortage', 'Shortage'), ('excess_receipt', 'Excess Receipt'), ('damage', 'Damage'), ('missing_lot', 'Missing Lot'), ('unexpected_lot', 'Unexpected Lot'), ('missing_serial', 'Missing Serial'), ('unexpected_serial', 'Unexpected Serial'), ('overdue_transit', 'Overdue Transit'), ('missing_movement_linkage', 'Missing Movement Linkage'), ('ambiguous_movement_attribution', 'Ambiguous Movement Attribution'), ('other', 'Other')])
     _code_unique = models.UniqueIndex('(COALESCE(company_id, 0), code)')

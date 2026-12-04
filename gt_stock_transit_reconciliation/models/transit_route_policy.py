@@ -1,5 +1,6 @@
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, ValidationError
+import math
 
 class Policy(models.Model):
     _name = 'gt.transit.route.policy'
@@ -14,5 +15,37 @@ class Policy(models.Model):
     warning_hours = fields.Float()
     responsible_id = fields.Many2one('res.users', check_company=True)
     active = fields.Boolean(default=True)
+    duration_unit = fields.Selection([('hours', 'Hours'), ('days', 'Days')], default='hours', required=True)
+    duration_display = fields.Float(compute='_compute_duration_display', inverse='_inverse_duration_display')
+    auto_create_cases = fields.Boolean(default=False)
+    revision = fields.Integer(default=1, readonly=True)
     _duration_valid = models.Constraint('CHECK(duration_hours > 0 AND warning_hours >= 0 AND warning_hours <= duration_hours)', 'Invalid elapsed duration or warning threshold.')
     _active_route_unique = models.UniqueIndex('(company_id, source_warehouse_id, destination_warehouse_id, transit_location_id) WHERE active')
+
+    @api.depends('duration_hours', 'duration_unit')
+    def _compute_duration_display(self):
+        for record in self:
+            record.duration_display = record.duration_hours / (24 if record.duration_unit == 'days' else 1)
+
+    def _inverse_duration_display(self):
+        for record in self:
+            record.duration_hours = record.duration_display * (24 if record.duration_unit == 'days' else 1)
+
+    def write(self, vals):
+        if 'revision' in vals:
+            raise AccessError('Policy revision is system managed.')
+        result = super().write(vals)
+        if vals:
+            for record in self:
+                super(Policy, record).write({'revision': record.revision + 1})
+        return result
+
+    @api.constrains('duration_hours', 'warning_hours', 'responsible_id', 'company_id')
+    def _validate_operational_policy(self):
+        for record in self:
+            if not all(math.isfinite(v) for v in (record.duration_hours, record.warning_hours)):
+                raise ValidationError('Durations must be finite elapsed hours.')
+            owner = record.responsible_id
+            if owner and (not owner.active or record.company_id not in owner.company_ids or
+                          not owner.has_group('gt_stock_transit_reconciliation.group_user')):
+                raise ValidationError('Investigation owner requires reconciliation and company access.')
