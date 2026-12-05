@@ -13,3 +13,5 @@ This release candidate is not approved for publication. Publisher design approva
 The module extends Inventory; it does not replace transfers. Case approval never changes physical quantities. Estimated exposure is not accounting valuation or confirmed loss. Multiple isolated companies are supported; cross-company reconciliation is excluded.
 
 Support and demonstrations: Golok Technology, patelyash.gokul@gmail.com.
+
+[Request Demo](mailto:patelyash.gokul@gmail.com?subject=Schedule%20Demo%20-%20Stock%20Transit%20Reconciliation&body=Hello%20Golok%20Technology%2C%0A%0AI%20would%20like%20to%20schedule%20a%20demonstration%20of%20Stock%20Transit%20Reconciliation.%0A%0ACompany%20Name%3A%0ANumber%20of%20Warehouses%3A%0APreferred%20Demo%20Time%3A%0AAdditional%20Requirements%3A%0A%0AThank%20you.) · [Contact Support](mailto:patelyash.gokul@gmail.com?subject=Support%20-%20Stock%20Transit%20Reconciliation&body=Hello%20Golok%20Technology%2C%0A%0AI%20need%20support%20with%20Stock%20Transit%20Reconciliation.%0AVersion%3A%0AIssue%3A%0ASteps%20to%20reproduce%3A%0A)
