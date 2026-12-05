@@ -2,6 +2,20 @@ from odoo.exceptions import AccessError
 from .common import TransitCase
 
 class TestCompanyIsolation(TransitCase):
+    def test_release_global_reasons_are_not_company_manager_configuration(self):
+        reason = self.env.ref('gt_stock_transit_reconciliation.reason_0')
+        self.assertFalse(reason.company_id)
+        with self.assertRaises(AccessError):
+            reason.with_user(self.manager).write({'evidence_required': not reason.evidence_required})
+        model = self.env['gt.transit.reason'].with_user(self.manager)
+        own = model.create({'name': 'Company-owned review policy', 'code': 'RELEASE_COMPANY_REASON'})
+        self.assertEqual(own.company_id, self.a)
+        own.write({'evidence_required': True})
+        with self.assertRaises(AccessError):
+            model.create({'name': 'Forbidden global policy', 'code': 'RELEASE_GLOBAL_REASON', 'company_id': False})
+        with self.assertRaises(AccessError):
+            model.create({'name': 'Forbidden foreign policy', 'code': 'RELEASE_FOREIGN_REASON', 'company_id': self.b.id})
+
     def test_company_rule(self):
         w1=self.env['stock.warehouse'].create({'name':'B1','code':'TB1','company_id':self.b.id})
         w2=self.env['stock.warehouse'].create({'name':'B2','code':'TB2','company_id':self.b.id})

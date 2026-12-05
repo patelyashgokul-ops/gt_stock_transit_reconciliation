@@ -217,6 +217,22 @@ class TestPhase3(TransitCase):
         with self.assertRaises(UserError):
             case.action_register_evidence()
 
+    def test_release_readonly_evidence_form_default_is_authorized(self):
+        case = self.case().with_user(self.user)
+        case.action_start_investigation()
+        attachment = self.env['ir.attachment'].with_user(self.user).create({'name': 'readonly_form.txt', 'raw': b'Private form default fixture',
+            'res_model': case._name, 'res_id': case.id})
+        model = self.env['gt.transit.evidence'].with_user(self.user)
+        evidence = model.with_context(default_case_id=case.id, default_uploaded_by=self.outsider.id).create({
+            'attachment_id': attachment.id, 'description': 'Register through an authorized readonly case default.'})
+        self.assertEqual(evidence.case_id, case)
+        self.assertEqual(evidence.uploaded_by, self.user)
+        with self.assertRaises(ValidationError):
+            model.create({'attachment_id': attachment.id, 'description': 'Missing case is an actionable validation error.'})
+        with self.assertRaises(AccessError):
+            model.with_context(default_case_id=case.id, allowed_company_ids=self.b.ids).create({
+                'attachment_id': attachment.id, 'description': 'A context cannot grant foreign company access.'})
+
     def test_p3_34_37_evidence_protection(self):
         case = self.prepare()
         evidence = case.evidence_ids

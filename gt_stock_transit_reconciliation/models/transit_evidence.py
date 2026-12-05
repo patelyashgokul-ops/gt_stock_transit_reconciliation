@@ -36,7 +36,13 @@ class Evidence(models.Model):
             if set(incoming) - {'case_id', 'attachment_id', 'category', 'description'}:
                 raise AccessError('Evidence identity and version fields are system managed.')
             vals = dict(incoming)
-            case = self.env['gt.transit.discrepancy'].browse(vals.get('case_id')).exists()
+            case_id = vals.get('case_id', self.env.context.get('default_case_id'))
+            if type(case_id) is not int or case_id <= 0:
+                raise ValidationError('Select an accessible investigation before registering evidence.')
+            vals['case_id'] = case_id
+            case = self.env['gt.transit.discrepancy'].browse(case_id).exists()
+            if not case:
+                raise ValidationError('Select an accessible investigation before registering evidence.')
             case._authorize(investigator=True)
             case._lock_workflow()
             if case.status in ('pending_approval', 'resolved'):
