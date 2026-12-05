@@ -407,6 +407,18 @@ class Case(models.Model):
             self._activity('assigned', owner)
         return True
 
+    def action_register_evidence(self):
+        """Create through the protected evidence model, never nested case CRUD."""
+        self.ensure_one()
+        self._authorize(investigator=True)
+        with self.env.cr.savepoint():
+            self._lock_workflow()
+            if self.status in ('pending_approval', 'resolved'):
+                raise UserError('Withdraw or reopen before registering private evidence.')
+        return {'type': 'ir.actions.act_window', 'name': 'Register Private Evidence',
+                'res_model': 'gt.transit.evidence', 'view_mode': 'form', 'target': 'new',
+                'context': {'default_case_id': self.id}}
+
     def action_start_investigation(self):
         self._authorize(investigator=True)
         with self.env.cr.savepoint():

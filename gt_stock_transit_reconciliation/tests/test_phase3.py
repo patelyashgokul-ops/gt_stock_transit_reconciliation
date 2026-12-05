@@ -204,6 +204,19 @@ class TestPhase3(TransitCase):
         self.assertFalse(case.proposal_ids)
         self.assertEqual(case.status, 'investigating')
 
+    def test_release_dedicated_evidence_registration_authorization(self):
+        case = self.prepare()
+        action = case.action_register_evidence()
+        self.assertEqual(action['res_model'], 'gt.transit.evidence')
+        self.assertEqual(action['context'], {'default_case_id': case.id})
+        with self.assertRaises(AccessError):
+            case.with_user(self.outsider).action_register_evidence()
+        with self.assertRaises(AccessError):
+            case.with_context(allowed_company_ids=self.b.ids).action_register_evidence()
+        case.action_submit_resolution()
+        with self.assertRaises(UserError):
+            case.action_register_evidence()
+
     def test_p3_34_37_evidence_protection(self):
         case = self.prepare()
         evidence = case.evidence_ids
