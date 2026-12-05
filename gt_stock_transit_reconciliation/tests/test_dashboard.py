@@ -2,6 +2,7 @@
 from datetime import timedelta
 from odoo import fields
 from odoo.exceptions import AccessError, ValidationError
+from lxml import etree
 from .common import TransitCase
 from .test_phase4 import TestPhase4
 from .test_phase3 import TestPhase3
@@ -38,6 +39,19 @@ class TestDashboard(TransitCase):
     def test_p5_03_empty_scope(self):
         result = self.dashboard.get_dashboard({'product_id': self.product.id})
         self.assertEqual(result['kpis']['total'], 0)
+
+    def test_release_completed_utc_column_ignores_viewer_timezone(self):
+        journey, _dispatch, _receipt = self.sync_route()
+        service = self.env['ir.actions.report'].with_user(self.manager)
+        columns = []
+        for timezone in ('UTC', 'Asia/Calcutta'):
+            content, _kind = service.with_context(tz=timezone)._render_qweb_html(
+                'gt_stock_transit_reconciliation.action_statement_report', journey.ids)
+            document = etree.HTML(content)
+            cells = document.xpath('//h3[normalize-space()="Actual movement dates"]/following-sibling::table[1]//tbody/tr/td[3]')
+            columns.append([''.join(cell.itertext()).strip() for cell in cells])
+        self.assertEqual(len(columns[0]), 2)
+        self.assertEqual(columns[0], columns[1])
         self.assertFalse(result['attention'])
         self.assertEqual(sum(b['count'] for b in result['aging']), 0)
 

@@ -1,4 +1,4 @@
-<?xml version='1.0' encoding='ASCII'?>
+<?xml version='1.0' encoding='UTF-8'?>
 <odoo>
 <template id="financial_report_block">
     <div style="page-break-inside:avoid;">
@@ -11,7 +11,7 @@
 </template>
 <template id="statement">
 <t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="company" t-value="o.company_id"/><t t-call="web.external_layout"><div class="page" style="font-size:10px;">
-    <h2>Stock Transit Reconciliation Statement</h2><p><strong t-field="o.company_id"/> &#183; <strong t-field="o.name"/> &#183; Generated: <span t-out="generated_at"/> UTC</p>
+    <h2>Stock Transit Reconciliation Statement</h2><p><strong t-field="o.company_id"/> · <strong t-field="o.name"/> · Generated: <span t-out="generated_at"/> UTC</p>
     <table class="table table-sm"><tbody>
         <tr><th>Source warehouse</th><td><span t-field="o.source_warehouse_id"/></td><th>Destination warehouse</th><td><span t-field="o.destination_warehouse_id"/></td><th>Transit location</th><td><span t-field="o.transit_location_id"/></td></tr>
         <tr><th>Dispatch references</th><td t-out="', '.join(o.dispatch_picking_ids.mapped('name'))"/><th>Receipt references</th><td t-out="', '.join(o.receipt_picking_ids.mapped('name'))"/><th>Expected arrival</th><td><span t-field="o.expected_arrival_at"/></td></tr>
@@ -21,9 +21,9 @@
     <table class="table table-sm" style="table-layout:fixed; width:100%;"><thead style="display:table-header-group"><tr><th style="width:17%">Product / code</th><th>Lot / serial</th><th>UoM</th><th>Gross dispatched</th><th>Dispatch reversals</th><th>Net dispatched</th><th>Gross received</th><th>Receipt reversals</th><th>Net received</th><th>Outstanding</th><th>Excess</th><th>Warnings</th></tr></thead><tbody>
         <tr t-foreach="o.line_ids" t-as="line" style="page-break-inside:avoid; overflow-wrap:anywhere;"><td><span t-field="line.product_id"/><br/><span t-out="line.product_id.default_code or ''"/></td><td><span t-field="line.lot_id"/></td><td><span t-field="line.uom_id"/></td><td><span t-field="line.gross_dispatched"/></td><td><span t-field="line.dispatch_reversals"/></td><td><span t-field="line.net_dispatched"/></td><td><span t-field="line.gross_received"/></td><td><span t-field="line.receipt_reversals"/></td><td><span t-field="line.net_received"/></td><td><span t-field="line.outstanding"/></td><td><span t-field="line.excess"/></td><td><span t-if="line.ambiguous">Uncertain attribution. </span><span t-if="line.invalid_source">Inconsistent source.</span></td></tr>
     </tbody></table><p>Each row uses its product reference UoM. Incompatible product quantities are not totaled.</p>
-    <h3>Actual movement dates</h3><table class="table table-sm"><thead><tr><th>Type</th><th>Stock reference</th><th>Completed at (UTC)</th></tr></thead><tbody><tr t-foreach="o.move_link_ids.filtered('active')" t-as="link"><td><span t-field="link.contribution_type"/></td><td><span t-field="link.move_id"/></td><td><span t-field="link.movement_at"/></td></tr></tbody></table>
+    <h3>Actual movement dates</h3><table class="table table-sm"><thead><tr><th>Type</th><th>Stock reference</th><th>Completed at (UTC)</th></tr></thead><tbody><tr t-foreach="o.move_link_ids.filtered('active')" t-as="link"><td><span t-field="link.contribution_type"/></td><td><span t-field="link.move_id"/></td><td><span t-field="link.movement_at" t-options="{'tz_name': 'UTC'}"/></td></tr></tbody></table>
     <h3>Related investigations</h3><table class="table table-sm"><thead><tr><th>Case</th><th>Type</th><th>Status</th><th>Investigator</th><th>Review required</th></tr></thead><tbody><tr t-foreach="o.discrepancy_ids" t-as="case"><td><span t-field="case.name"/></td><td><span t-field="case.discrepancy_type"/></td><td><span t-field="case.status"/></td><td><span t-field="case.responsible_id"/></td><td><span t-field="case.source_review_required"/></td></tr></tbody></table>
-    <p>Aging calculated: <span t-field="o.aging_calculated_at"/> &#183; Last source synchronization: <span t-field="o.last_sync_at"/> &#183; Last successful refresh: <span t-field="o.last_successful_refresh"/></p><p t-field="o.aging_warning"/><p t-field="o.sync_warning"/>
+    <p>Aging calculated: <span t-field="o.aging_calculated_at"/> · Last source synchronization: <span t-field="o.last_sync_at"/> · Last successful refresh: <span t-field="o.last_successful_refresh"/></p><p t-field="o.aging_warning"/><p t-field="o.sync_warning"/>
     <t t-if="include_financial"><t t-set="financial_rows" t-value="financial[o.id]"/><t t-set="missing_snapshot_count" t-value="financial_coverage.get(o.id, 0)"/><t t-call="gt_stock_transit_reconciliation.financial_report_block"/></t>
 </div></t></t></t>
 </template>
