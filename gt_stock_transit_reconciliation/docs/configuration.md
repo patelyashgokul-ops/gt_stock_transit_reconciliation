@@ -7,3 +7,5 @@
 5. Assign investigators and a different authorized reviewing manager. Reasons can require private supporting evidence. Register attachments through the evidence workflow before submitting; the approved proposal retains its scope, reviewer and evidence history.
 
 Costs are company-specific current product reference-UoM costs. Positive valid costs produce known estimates. Zero needs a reasoned manager declaration; missing or invalid costs remain incomplete. Company currencies stay separate. Configure and inspect all companies independently, even when they share a transit location. Cross-company journeys are unsupported.
+
+Discrepancy Reasons includes shared system-supplied reference choices and company-specific configuration. Managers create and edit reasons in an active authorized company. Shared references remain readable, and company managers cannot change their requirements for other companies. Choose a company-specific reason when configuring evidence, explanation or stock-reference requirements. Reason code and company identity remain stable after creation.
