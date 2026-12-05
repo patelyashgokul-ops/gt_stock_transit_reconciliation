@@ -39,6 +39,7 @@ class TestDashboard(TransitCase):
     def test_p5_03_empty_scope(self):
         result = self.dashboard.get_dashboard({'product_id': self.product.id})
         self.assertEqual(result['kpis']['total'], 0)
+        self.assertFalse(result['attention'])
 
     def test_release_completed_utc_column_ignores_viewer_timezone(self):
         journey, _dispatch, _receipt = self.sync_route()
@@ -52,7 +53,6 @@ class TestDashboard(TransitCase):
             columns.append([''.join(cell.itertext()).strip() for cell in cells])
         self.assertEqual(len(columns[0]), 2)
         self.assertEqual(columns[0], columns[1])
-        self.assertFalse(result['attention'])
         self.assertEqual(sum(b['count'] for b in result['aging']), 0)
 
     def test_p5_04_05_06_11_filters(self):
