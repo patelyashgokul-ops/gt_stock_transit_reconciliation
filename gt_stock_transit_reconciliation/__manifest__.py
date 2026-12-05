@@ -6,6 +6,7 @@
  'summary': 'Reconcile warehouse transit, investigate differences and monitor estimated exposure',
  'description': 'Reconcile attributable same-company stock transit movements, partial receipts, tracking differences and reviewed investigations. Estimated exposure is operational, not accounting valuation.',
  'support': 'patelyash.gokul@gmail.com',
+ 'live_test_url': 'https://mail.google.com/mail/?view=cm&fs=1&to=patelyash.gokul%40gmail.com&su=Schedule%20Demo%20-%20Stock%20Transit%20Reconciliation',
  'price': 129.0,
  'currency': 'USD',
  'license': 'OPL-1',
