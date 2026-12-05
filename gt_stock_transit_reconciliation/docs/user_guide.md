@@ -36,7 +36,7 @@ Overdue means available evidence establishes definite delay; Possibly overdue me
 
 Open Discrepancy Cases or a reconciliation's Cases action. Managers assign the responsible investigator. The assigned user starts investigation, records root cause and notes, selects a reason and resolution type, and supplies the proposed scope. Damage reports describe a condition without reducing received quantity. Source-generated quantities remain engine facts.
 
-Add evidence through the case evidence workflow. Attach a private, nonempty file to the case, enter category and description, then register it. Evidence is versioned; do not replace protected file contents. Withdraw a pending proposal before changing evidence, or reopen a resolved case through the authorized workflow. Required evidence and meaningful explanations are validated before submission.
+Upload a private, nonempty file through the case's native attachment control. Click Register Evidence, select that case attachment, enter its category and description, then save the evidence record. The evidence list is read-only; registration uses the protected evidence form. Evidence is versioned; do not replace protected file contents. Withdraw a pending proposal before changing evidence, or reopen a resolved case through the authorized workflow. Required evidence and meaningful explanations are validated before submission.
 
 Submit the proposal for independent review. Another authorized manager reviews the protected submitted snapshot, approved scope and evidence, then approves or rejects with the required explanation. Rejected work retains unresolved scope. Partial resolution retains residual work. Historical decisions remain traceable with actual reviewer and timestamp.
 
