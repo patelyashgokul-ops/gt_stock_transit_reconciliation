@@ -15,6 +15,8 @@ class TestCompanyIsolation(TransitCase):
             model.create({'name': 'Forbidden global policy', 'code': 'RELEASE_GLOBAL_REASON', 'company_id': False})
         with self.assertRaises(AccessError):
             model.create({'name': 'Forbidden foreign policy', 'code': 'RELEASE_FOREIGN_REASON', 'company_id': self.b.id})
+        with self.assertRaises(AccessError):
+            model.with_context(default_company_id=self.b.id).create({'name': 'Forbidden default company', 'code': 'RELEASE_CONTEXT_REASON'})
 
     def test_company_rule(self):
         w1=self.env['stock.warehouse'].create({'name':'B1','code':'TB1','company_id':self.b.id})

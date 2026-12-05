@@ -28,11 +28,13 @@ class Reason(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
+        vals_list = [dict(vals) for vals in vals_list]
         if not self.env.su:
             for vals in vals_list:
-                company_id = vals.get('company_id', self.env.company.id)
-                if not company_id or company_id not in self.env.companies.ids:
+                company_id = vals.get('company_id', self.env.context.get('default_company_id', self.env.company.id))
+                if type(company_id) is not int or company_id not in self.env.companies.ids:
                     raise AccessError('Create a reason in an active authorized company. Shared reference reasons are system managed.')
+                vals['company_id'] = company_id
         return super().create(vals_list)
 
     def write(self, vals):
